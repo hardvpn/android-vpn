@@ -52,8 +52,8 @@ cd android-vpn/V2rayNG
 ./gradlew assembleDirectDebug
 ```
 
-GitHub's green **Code > Download ZIP** button leaves out the submodules. Clone as above, or take the
-complete source package from [Releases](https://github.com/hardvpn/android-vpn/releases).
+GitHub's green **Code > Download ZIP** button leaves out the submodules. Clone as above, or download the
+[complete source package](https://github.com/hardvpn/android-vpn/raw/source-package/HardVPN-2.4.0-preview.1-source.zip).
 
 The first build downloads the Xray core and compiles the other engines, so it takes a while and needs
 an internet connection. NDK versions, Windows notes and troubleshooting are in
