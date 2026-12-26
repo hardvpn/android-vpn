@@ -1,1 +1,1 @@
-8ce112f4432b616bf6613c6b676c1c2414c90a72408a605859c1841e97d593ee  HardVPN-2.4.0-preview.1-source.zip
+f9de0b73cf36dbc4d61a560983a94e055ddabde8753384d81cca9612edf0b0eb  HardVPN-2.4.0-preview.2-source.zip
