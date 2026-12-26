@@ -1,0 +1,7 @@
+HardVPN connects your phone to a VPN server that you choose, with Xray, WireGuard, AmneziaWG or OpenVPN.
+
+The app uses Android's VpnService to send your phone's traffic to that server. In Home and Explore, sites recognised as Iranian, Chinese or Russian open directly, without the VPN.
+
+Servers in Explore and OpenVPN are run by volunteers and other public sources. Their owners can see part of your internet activity. No VPN makes you fully anonymous.
+
+HardVPN is published by KAZEMIOM ENTERPRISES INC. It is open source under GPLv3. The projects it is built on are credited on the About page in the app.
