@@ -47,7 +47,7 @@ cd android-vpn/V2rayNG
 
 <div dir="rtl">
 
-دکمهٔ **Download ZIP** گیت‌هاب زیرپروژه‌ها را دانلود نمی‌کند. از دستور بالا استفاده کنید یا [بستهٔ کامل سورس](https://github.com/hardvpn/android-vpn/raw/source-package/HardVPN-2.4.0-preview.1-source.zip) را دانلود کنید.
+دکمهٔ **Download ZIP** گیت‌هاب زیرپروژه‌ها را دانلود نمی‌کند. از دستور بالا استفاده کنید یا [بستهٔ کامل سورس](https://github.com/hardvpn/android-vpn/raw/source-package/HardVPN-2.4.0-preview.2-source.zip) را دانلود کنید.
 
 ساخت اول به اینترنت نیاز دارد و طول می‌کشد. جزئیات در [راهنمای ساخت](docs/HARDVPN_BUILD.md) (انگلیسی) است.
 
