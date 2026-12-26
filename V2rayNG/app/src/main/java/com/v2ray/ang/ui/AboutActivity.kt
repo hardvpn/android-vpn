@@ -34,6 +34,7 @@ class AboutActivity : BaseComponentActivity() {
             state = state,
             onOpenLicense = viewModel::openLicense,
             onOpenWebsite = { Utils.openUri(this, AppConfig.WEBSITE_URL) },
+            onOpenSource = { Utils.openUri(this, AppConfig.APP_URL) },
             onOpenUpstream = { Utils.openUri(this, AppConfig.UPSTREAM_URL) },
             onOpenTranslators = { startActivity(Intent(this, TranslatorsActivity::class.java)) },
             onOpenUrl = { Utils.openUri(this, it) },

@@ -34,6 +34,9 @@ signing.properties
 # Ignore the publisher's own server lists
 V2rayNG/hardvpn-servers.properties
 
+# Ignore the server list of local test builds
+V2rayNG/app/src/testServers/
+
 # Ignore shared object files
 *.so
 

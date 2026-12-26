@@ -11,7 +11,8 @@ More detail: `AMNEZIAWG_LICENSES.md`, `OPENVPN_LICENSES.md`.
 ## What every published build needs
 
 1. The complete source of that exact version, public, with all submodules. Tag the commit each
-   release is built from (for example `v2.4.0`) before publishing.
+   release is built from (for example `v2.4.0`) before publishing. The About page links to
+   https://github.com/hardvpn/android-vpn, so update that repository with every release.
 2. `index.json` and its texts matching what the APK contains (see below).
 3. The About page notices: copyright, "modified version of v2rayNG", GPLv3, no warranty.
 4. No closed-source library. Every library in the current release build is open source. AdMob
