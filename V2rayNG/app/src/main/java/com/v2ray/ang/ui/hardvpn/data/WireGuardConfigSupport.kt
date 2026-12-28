@@ -17,6 +17,8 @@ object WireGuardConfigSupport {
         val peerCount: Int,
         val isAmnezia: Boolean,
         val error: String?,
+        /** Servers of the peers, to show the user what an import would add. */
+        val endpoints: List<String> = emptyList(),
     )
 
     private val AMNEZIA_KEYS = setOf(
@@ -35,7 +37,7 @@ object WireGuardConfigSupport {
         var hasPrivateKey = false
         var peerHasPublicKey = false
         var everyPeerHasPublicKey = true
-        var anyPeerHasEndpoint = false
+        val endpoints = mutableListOf<String>()
         var amnezia = false
 
         // A [Peer] section that never showed a PublicKey is invalid — for every
@@ -67,7 +69,7 @@ object WireGuardConfigSupport {
                         inInterface && key == "privatekey" -> hasPrivateKey = true
                         inInterface && key in AMNEZIA_KEYS -> amnezia = true
                         inPeer && key == "publickey" -> peerHasPublicKey = true
-                        inPeer && key == "endpoint" -> anyPeerHasEndpoint = true
+                        inPeer && key == "endpoint" -> endpoints.add(value)
                     }
                 }
             }
@@ -82,9 +84,9 @@ object WireGuardConfigSupport {
             // The engine allows a peer without an Endpoint (e.g. a LAN peer behind
             // the server), but a client configuration with no Endpoint anywhere can
             // never connect, so at least one peer must name its server.
-            !anyPeerHasEndpoint -> "Missing Endpoint in [Peer]"
+            endpoints.isEmpty() -> "Missing Endpoint in [Peer]"
             else -> null
         }
-        return Summary(peers, amnezia, error)
+        return Summary(peers, amnezia, error, endpoints)
     }
 }

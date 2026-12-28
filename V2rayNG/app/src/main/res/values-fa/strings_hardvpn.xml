@@ -43,14 +43,14 @@
     <string name="hv_loading_title">در حال بارگذاری سرورها</string>
     <string name="hv_loading_body">چند لحظه صبر کنید.</string>
     <string name="hv_empty_title">هنوز سروری نیست</string>
-    <string name="hv_empty_body">برای بارگذاری سرورها یک منبع اضافه کنید.</string>
+    <string name="hv_empty_body">فهرست سرورها هنوز نرسیده است. اینترنت را بررسی کنید و دوباره به‌روزرسانی کنید.</string>
     <string name="hv_empty_search_title">سروری پیدا نشد</string>
     <string name="hv_empty_search_body">کشور یا نام دیگری را امتحان کنید.</string>
     <string name="hv_explore_subtitle">سرورهای رایگان از منابع عمومی</string>
     <string name="hv_sort_ping">کمترین پینگ</string>
     <string name="hv_sort_default">ترتیب اصلی</string>
     <string name="hv_sources_title">منابع</string>
-    <string name="hv_sources_note">لینک‌ها فقط روی همین دستگاه می‌مانند و دیگر نمایش داده نمی‌شوند.</string>
+    <string name="hv_sources_note">این فهرست‌ها را HardVPN فراهم می‌کند و خودش به‌روز نگه می‌دارد.</string>
     <string name="hv_sources_empty">هنوز منبعی نیست</string>
     <string name="hv_source_add">افزودن منبع</string>
     <string name="hv_source_name">نام</string>

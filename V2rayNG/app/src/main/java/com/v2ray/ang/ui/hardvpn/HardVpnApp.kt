@@ -27,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.ui.hardvpn.data.ConnectionOwner
 import com.v2ray.ang.ui.hardvpn.data.DonatedServers
 import com.v2ray.ang.util.Utils
@@ -92,6 +93,9 @@ fun HardVpnApp(
         }
     }
     var addSourceDomain by rememberSaveable { mutableStateOf<ConfigDomain?>(null) }
+    // Home and Explore hold HardVPN's own lists; other links are for development only.
+    fun addSourceTo(domain: ConfigDomain): (() -> Unit)? =
+        if (BuildConfig.DEBUG) ({ addSourceDomain = domain }) else null
 
     BackHandler(enabled = overlay != null) { overlay = null }
 
@@ -140,7 +144,7 @@ fun HardVpnApp(
                 onRefresh = { viewModel.refreshDomain(ConfigDomain.Home) },
                 onPing = { viewModel.pingDomain(ConfigDomain.Home) },
                 onManageSources = { overlay = "homeSources" },
-                onAddSource = { addSourceDomain = ConfigDomain.Home },
+                onAddSource = addSourceTo(ConfigDomain.Home),
                 onBack = { overlay = null },
             )
 
@@ -149,7 +153,7 @@ fun HardVpnApp(
                 sources = state.home.sources,
                 refreshing = state.refreshing,
                 onBack = { overlay = "homePicker" },
-                onAddSource = { addSourceDomain = ConfigDomain.Home },
+                onAddSource = addSourceTo(ConfigDomain.Home),
                 onRefreshAll = { viewModel.refreshDomain(ConfigDomain.Home) },
                 onRefreshSource = { viewModel.refreshSource(ConfigDomain.Home, it) },
                 onRemoveSource = { viewModel.removeSource(ConfigDomain.Home, it) },
@@ -160,7 +164,7 @@ fun HardVpnApp(
                 sources = state.explore.sources,
                 refreshing = state.refreshing,
                 onBack = { overlay = null },
-                onAddSource = { addSourceDomain = ConfigDomain.Explore },
+                onAddSource = addSourceTo(ConfigDomain.Explore),
                 onRefreshAll = { viewModel.refreshDomain(ConfigDomain.Explore) },
                 onRefreshSource = { viewModel.refreshSource(ConfigDomain.Explore, it) },
                 onRemoveSource = { viewModel.removeSource(ConfigDomain.Explore, it) },
@@ -192,7 +196,7 @@ fun HardVpnApp(
                     onRefresh = { viewModel.refreshDomain(ConfigDomain.Explore) },
                     onPing = { viewModel.pingDomain(ConfigDomain.Explore) },
                     onManageSources = { overlay = "exploreSources" },
-                    onAddSource = { addSourceDomain = ConfigDomain.Explore },
+                    onAddSource = addSourceTo(ConfigDomain.Explore),
                     onConnectToggle = { handleConnectToggle(ConfigDomain.Explore) },
                     onDestination = { viewModel.onDestinationSelected(it) },
                 )

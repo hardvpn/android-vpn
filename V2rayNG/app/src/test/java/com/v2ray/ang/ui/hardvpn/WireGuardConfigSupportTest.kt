@@ -52,6 +52,15 @@ class WireGuardConfigSupportTest {
     """.trimIndent()
 
     @Test
+    fun importQuestionNamesEveryServerAndNoKey() {
+        assertEquals(
+            listOf("vpn.example.com:51820", "backup.example.com:51820"),
+            WireGuardConfigSupport.summarize(amnezia).endpoints,
+        )
+        assertEquals(emptyList<String>(), WireGuardConfigSupport.summarize("").endpoints)
+    }
+
+    @Test
     fun plainWireGuardConfigIsValidAndNotAmnezia() {
         val summary = WireGuardConfigSupport.summarize(plainWireGuard)
         assertNull(summary.error)

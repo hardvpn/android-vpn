@@ -45,14 +45,14 @@
     <string name="hv_loading_title">Loading servers</string>
     <string name="hv_loading_body">This only takes a moment.</string>
     <string name="hv_empty_title">No servers yet</string>
-    <string name="hv_empty_body">Add a source to load its servers.</string>
+    <string name="hv_empty_body">The server list has not arrived yet. Check your internet connection and refresh.</string>
     <string name="hv_empty_search_title">No servers found</string>
     <string name="hv_empty_search_body">Try another country or name.</string>
     <string name="hv_explore_subtitle">Free servers from public sources</string>
     <string name="hv_sort_ping">Lowest ping</string>
     <string name="hv_sort_default">Original order</string>
     <string name="hv_sources_title">Sources</string>
-    <string name="hv_sources_note">Links are kept on this device and are never shown again.</string>
+    <string name="hv_sources_note">HardVPN provides these lists and keeps them up to date.</string>
     <string name="hv_sources_empty">No sources yet</string>
     <string name="hv_source_add">Add source</string>
     <string name="hv_source_name">Name</string>

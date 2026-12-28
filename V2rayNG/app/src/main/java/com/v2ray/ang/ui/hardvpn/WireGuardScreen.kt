@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
+import com.v2ray.ang.ui.hardvpn.data.WireGuardConfigSupport
 
 private val WgCard = Color(0xFF0F0A22)
 private val WgControl = Color(0xFF1A1035)
@@ -81,6 +82,8 @@ fun WireGuardScreen(
     var alphabetical by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf(false) }
     var profilesBeforeImport by remember { mutableStateOf(emptySet<String>()) }
+    var importQuestion by remember { mutableStateOf<String?>(null) } // Holds keys: never saved to instance state.
+    var importServers by remember { mutableStateOf("") }
     val defaultName = stringResource(R.string.wg_ui_profile_name)
     val profiles = state.wireGuard.profiles
     val busy = state.phase == ConnectionPhase.Connecting || state.phase == ConnectionPhase.Disconnecting
@@ -95,15 +98,23 @@ fun WireGuardScreen(
     }
 
     fun notify(message: Int) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    fun importText(text: String) {
+    fun saveImport(text: String) {
         if (state.wireGuard.importing || pendingImport) return
-        if (text.isBlank()) {
-            notify(R.string.wg_ui_clipboard_empty)
-            return
-        }
         profilesBeforeImport = profiles.map { it.id }.toSet()
         pendingImport = true
         onImport(defaultName, text) // Existing official parser, validation and encrypted store.
+    }
+    fun importText(text: String) {
+        val summary = WireGuardConfigSupport.summarize(text)
+        when {
+            text.isBlank() -> notify(R.string.wg_ui_clipboard_empty)
+            // Saves nothing, but reports which part is wrong.
+            summary.error != null -> saveImport(text)
+            else -> {
+                importServers = summary.endpoints.joinToString("\n")
+                importQuestion = text
+            }
+        }
     }
     LaunchedEffect(pendingImport, state.wireGuard.importing, profiles) {
         if (!pendingImport || state.wireGuard.importing) return@LaunchedEffect
@@ -153,6 +164,16 @@ fun WireGuardScreen(
             }
         },
     )
+
+    importQuestion?.let { text ->
+        ConfirmDialog(
+            title = stringResource(R.string.wg_ui_import_question),
+            message = stringResource(R.string.wg_ui_import_question_message, importServers),
+            confirmLabel = stringResource(R.string.wg_ui_import),
+            onDismiss = { importQuestion = null },
+            onConfirm = { importQuestion = null; saveImport(text) },
+        )
+    }
 
     val canImport = !state.wireGuard.importing && !pendingImport
     fun importFromClipboard() {

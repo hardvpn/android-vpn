@@ -34,7 +34,7 @@ object LauncherManager {
         try {
             startContextService(context)
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "LauncherManager: ${e.message}", e)
+            LogUtil.e(AppConfig.TAG, "LauncherManager: Failed to start service", e)
             context.toast(e.message ?: e.javaClass.simpleName)
             return false
         }
@@ -53,7 +53,7 @@ object LauncherManager {
             startContextService(context)
             true
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "LauncherManager: ${e.message}", e)
+            LogUtil.e(AppConfig.TAG, "LauncherManager: Failed to start service", e)
             context.toast(e.message ?: e.javaClass.simpleName)
             false
         }

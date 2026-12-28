@@ -64,7 +64,7 @@ fun ServerPickerScreen(
     onRefresh: () -> Unit,
     onPing: () -> Unit,
     onManageSources: () -> Unit,
-    onAddSource: () -> Unit,
+    onAddSource: (() -> Unit)?,
     onBack: () -> Unit,
 ) {
     var query by rememberSaveable(domain) { mutableStateOf("") }
@@ -169,8 +169,10 @@ fun ServerPickerScreen(
                                 body = stringResource(R.string.hv_empty_body),
                             )
                             PrimaryButton(
-                                text = stringResource(R.string.hv_source_add),
-                                onClick = onAddSource,
+                                text = stringResource(
+                                    if (onAddSource != null) R.string.hv_source_add else R.string.hv_action_refresh
+                                ),
+                                onClick = onAddSource ?: onRefresh,
                             )
                         }
                     }
@@ -273,7 +275,7 @@ fun SourceManagerScreen(
     sources: List<SourceUi>,
     refreshing: Boolean,
     onBack: () -> Unit,
-    onAddSource: () -> Unit,
+    onAddSource: (() -> Unit)?,
     onRefreshAll: () -> Unit,
     onRefreshSource: (String) -> Unit,
     onRemoveSource: (String) -> Unit,
@@ -343,12 +345,14 @@ fun SourceManagerScreen(
                     }
                 }
             }
-            PrimaryButton(
-                text = stringResource(R.string.hv_source_add),
-                onClick = onAddSource,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !refreshing,
-            )
+            if (onAddSource != null) {
+                PrimaryButton(
+                    text = stringResource(R.string.hv_source_add),
+                    onClick = onAddSource,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !refreshing,
+                )
+            }
             if (onDonate != null) {
                 PrimaryButton(
                     text = stringResource(R.string.hv_donate_server),

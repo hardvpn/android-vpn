@@ -11,6 +11,8 @@
     <string name="wg_ui_paste">چسباندن پیکربندی</string>
     <string name="wg_ui_config_hint">متن کامل پیکربندی ‎.conf را وارد کنید</string>
     <string name="wg_ui_import">افزودن پروفایل</string>
+    <string name="wg_ui_import_question">این سرور وایرگارد اضافه شود؟</string>
+    <string name="wg_ui_import_question_message">%1$s\n\nفقط سروری را اضافه کنید که به آن اعتماد دارید؛ صاحب آن آی‌پی شما و سایت‌هایی را که باز می‌کنید می‌بیند.</string>
     <string name="wg_ui_close">بستن</string>
     <string name="wg_ui_delete">حذف پروفایل</string>
     <string name="wg_ui_delete_message">«%1$s» و پیکربندی ذخیره‌شدهٔ آن از این دستگاه حذف شود؟</string>

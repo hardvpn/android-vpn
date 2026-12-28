@@ -12,6 +12,8 @@
     <string name="wg_ui_paste">Paste configuration</string>
     <string name="wg_ui_config_hint">Paste the complete .conf configuration</string>
     <string name="wg_ui_import">Import profile</string>
+    <string name="wg_ui_import_question">Add this WireGuard server?</string>
+    <string name="wg_ui_import_question_message">%1$s\n\nOnly add a server you trust: its owner can see your IP address and the sites you open.</string>
     <string name="wg_ui_close">Close</string>
     <string name="wg_ui_delete">Delete profile</string>
     <string name="wg_ui_delete_message">Remove “%1$s” and its stored configuration from this device?</string>

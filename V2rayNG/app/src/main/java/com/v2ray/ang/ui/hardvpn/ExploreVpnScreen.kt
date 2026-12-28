@@ -42,7 +42,7 @@ fun ExploreVpnScreen(
     onRefresh: () -> Unit,
     onPing: () -> Unit,
     onManageSources: () -> Unit,
-    onAddSource: () -> Unit,
+    onAddSource: (() -> Unit)?,
     onConnectToggle: () -> Unit,
     onDestination: (HardVpnDestination) -> Unit,
 ) {
@@ -129,8 +129,10 @@ fun ExploreVpnScreen(
                         body = stringResource(R.string.hv_empty_body),
                     )
                     PrimaryButton(
-                        text = stringResource(R.string.hv_source_add),
-                        onClick = onAddSource,
+                        text = stringResource(
+                            if (onAddSource != null) R.string.hv_source_add else R.string.hv_action_refresh
+                        ),
+                        onClick = onAddSource ?: onRefresh,
                     )
                 }
             }

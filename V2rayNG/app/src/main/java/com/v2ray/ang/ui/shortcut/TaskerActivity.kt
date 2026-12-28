@@ -31,7 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
-import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
@@ -55,12 +54,6 @@ class TaskerActivity : BaseComponentActivity() {
         super.onCreate(savedInstanceState)
 
         items.add(TaskerItem(label = "Default", guid = AppConfig.TASKER_DEFAULT_GUID))
-
-        MmkvManager.decodeAllServerList().forEach { key ->
-            MmkvManager.decodeServerConfig(key)?.let { config ->
-                items.add(TaskerItem(label = config.remarks, guid = key))
-            }
-        }
 
         init()
     }
