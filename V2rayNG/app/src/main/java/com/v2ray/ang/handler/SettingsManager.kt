@@ -29,6 +29,10 @@ import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.security.SecureRandom
+import java.util.Locale
 import kotlin.random.Random
 
 object SettingsManager {
@@ -38,10 +42,34 @@ object SettingsManager {
 
     fun initApp(context: Context) {
         ensureDefaultSettings()
+        protectLocalProxy(context)
         //ensureDefaultSubscription()
         initRoutingRulesets(context)
         migrateServerListToSubscriptions()
         migrateHysteria2PinSHA256()
+    }
+
+    /**
+     * Gives the local proxy a random password. Without one every app on the phone could use the
+     * tunnel, and find out the address of the server through it. The lock is needed because the
+     * processes of this app start at the same time, and a running session keeps what it read.
+     */
+    private fun protectLocalProxy(context: Context) {
+        fun isSet() = getSocksUsername() != null && getSocksPassword() != null
+        // Android's own proxy setting, off by default, cannot pass a password on.
+        if (isSet() || MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) return
+        try {
+            RandomAccessFile(File(context.filesDir, "local_proxy.lock"), "rw").use { file ->
+                file.channel.lock().use {
+                    if (isSet()) return
+                    val password = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(Locale.ROOT, it) }
+                    MmkvManager.encodeSettings(AppConfig.PREF_SOCKS_USERNAME, "local")
+                    MmkvManager.encodeSettings(AppConfig.PREF_SOCKS_PASSWORD, password)
+                }
+            }
+        } catch (e: IOException) {
+            LogUtil.e(AppConfig.TAG, "Settings: the local proxy stays without a password", e)
+        }
     }
 
     /**

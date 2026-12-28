@@ -27,8 +27,6 @@ class HiddenServersTest {
                 ".ui.shortcut.ScSwitchActivity",
                 ".ui.shortcut.ScStartActivity",
                 ".ui.shortcut.ScStopActivity",
-                // Offers the current server only and names none.
-                ".ui.shortcut.TaskerActivity",
             ),
             declared,
         )

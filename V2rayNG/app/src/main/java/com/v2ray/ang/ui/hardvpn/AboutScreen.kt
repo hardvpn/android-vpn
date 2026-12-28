@@ -49,6 +49,7 @@ fun AboutNavigation(
     state: AboutUiState,
     onOpenLicense: (LicenseEntry) -> Unit,
     onOpenWebsite: () -> Unit,
+    onOpenPrivacy: () -> Unit,
     onOpenSource: () -> Unit,
     onOpenUpstream: () -> Unit,
     onOpenTranslators: () -> Unit,
@@ -72,6 +73,7 @@ fun AboutNavigation(
             onBack = back,
             onLicenses = { page = PAGE_LICENSES },
             onWebsite = onOpenWebsite,
+            onPrivacy = onOpenPrivacy,
             onSource = onOpenSource,
             onUpstream = onOpenUpstream,
             onTranslators = onOpenTranslators,
@@ -103,6 +105,7 @@ private fun AboutScreen(
     onBack: () -> Unit,
     onLicenses: () -> Unit,
     onWebsite: () -> Unit,
+    onPrivacy: () -> Unit,
     onSource: () -> Unit,
     onUpstream: () -> Unit,
     onTranslators: () -> Unit,
@@ -174,6 +177,7 @@ private fun AboutScreen(
                         onClick = onWebsite,
                         detail = AppConfig.WEBSITE_URL.removePrefix("https://"),
                     )
+                    AboutRow(stringResource(R.string.title_privacy_policy), onPrivacy)
                     AboutRow(stringResource(R.string.title_oss_license), onLicenses)
                     AboutRow(stringResource(R.string.title_source_code), onSource)
                     AboutRow(stringResource(R.string.hv_about_upstream), onUpstream)

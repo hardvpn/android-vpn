@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.helper.NotificationHelper
 import com.v2ray.ang.ui.hardvpn.HardVpnActivity
 import com.v2ray.ang.ui.hardvpn.data.WireGuardEngine
@@ -99,10 +100,11 @@ class WireGuardSessionService : Service() {
         )
 
         // Generic text only: no profile name, no endpoint, no configuration data.
+        val texts = AppLocaleManager.localizedContext(this)
         return NotificationCompat.Builder(this, AppConfig.RAY_NG_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_name)
             .setContentTitle("WireGuard")
-            .setContentText("AmneziaWG tunnel is active")
+            .setContentText(texts.getString(R.string.hardvpn_wg_notification))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)

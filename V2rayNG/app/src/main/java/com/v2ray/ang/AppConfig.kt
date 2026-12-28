@@ -100,12 +100,6 @@ object AppConfig {
     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
     const val BROADCAST_ACTION_WIDGET_CLICK = "$ANG_PACKAGE.action.widget.click"
 
-    /** Tasker extras. */
-    const val TASKER_EXTRA_BUNDLE = "com.twofortyfouram.locale.intent.extra.BUNDLE"
-    const val TASKER_EXTRA_STRING_BLURB = "com.twofortyfouram.locale.intent.extra.BLURB"
-    const val TASKER_EXTRA_BUNDLE_SWITCH = "tasker_extra_bundle_switch"
-    const val TASKER_EXTRA_BUNDLE_GUID = "tasker_extra_bundle_guid"
-    const val TASKER_DEFAULT_GUID = "Default"
 
     /** Tags for different proxy modes. */
     const val TAG_PROXY = "proxy"
@@ -128,6 +122,7 @@ object AppConfig {
     const val ANDROID_PACKAGE_NAME_LIST_URL = "$GITHUB_RAW_URL/2dust/androidpackagenamelist/master/proxy.txt"
     /** The publisher's website for this app. */
     const val WEBSITE_URL = "https://hardvpn.net"
+    const val PRIVACY_URL = "$WEBSITE_URL/privacy"
 
     /** The project this app is a modified version of. */
     const val UPSTREAM_URL = "$GITHUB_URL/2dust/v2rayNG"

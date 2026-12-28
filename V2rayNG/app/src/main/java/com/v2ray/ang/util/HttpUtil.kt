@@ -204,7 +204,7 @@ object HttpUtil {
                     }
 
                     response.isSuccessful -> {
-                        if (request.maxBytes > 0 && response.body?.source()?.request(request.maxBytes + 1) == true) {
+                        if (request.maxBytes > 0 && response.body.source().request(request.maxBytes + 1)) {
                             throw IOException("Answer is too long")
                         }
                         onResponseHeaders?.invoke(response.headers)

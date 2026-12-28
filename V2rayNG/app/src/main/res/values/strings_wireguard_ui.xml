@@ -18,4 +18,5 @@
     <string name="wg_ui_delete">Delete profile</string>
     <string name="wg_ui_delete_message">Remove “%1$s” and its stored configuration from this device?</string>
     <string name="wg_ui_empty">No profiles yet. Use + to import a copied configuration.</string>
+    <string name="hardvpn_wg_notification">WireGuard tunnel is active</string>
 </resources>

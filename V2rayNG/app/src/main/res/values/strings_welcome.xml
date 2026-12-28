@@ -24,6 +24,6 @@
     <string name="hv_vpn_data_seen_title">What the owner of a server can see</string>
     <string name="hv_vpn_data_seen_body">Your IP address, the names of the sites and services you open, the time and amount of traffic, and anything that is not encrypted.</string>
     <string name="hv_vpn_data_public_title">Warning: servers of other people</string>
-    <string name="hv_vpn_data_public_body">Servers in Explore and OpenVPN belong to volunteers and other public sources, not to HardVPN. We do not control what their owners record or whom they give it to. If that could put you at risk, do not connect to them. WireGuard and WARP servers are run by Cloudflare or whoever gave you the configuration.</string>
+    <string name="hv_vpn_data_public_body">Servers in Explore and OpenVPN belong to volunteers and other public sources, not to HardVPN. We do not control what their owners record or whom they give it to. If that could put you at risk, do not connect to them. WireGuard servers are run by whoever gave you the configuration.</string>
     <string name="hv_vpn_data_accept">I agree that my internet traffic, except the sites above, goes through the server I choose.</string>
 </resources>

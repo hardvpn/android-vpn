@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.hardvpn
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -24,11 +26,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.util.Utils
 
 private class TermsSection(@StringRes val title: Int, @StringRes val body: Int)
 
@@ -117,6 +123,17 @@ private fun WelcomePage(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val context = LocalContext.current
+                Text(
+                    text = stringResource(R.string.title_privacy_policy),
+                    modifier = Modifier
+                        .clickable(role = Role.Button) { Utils.openUri(context, AppConfig.PRIVACY_URL) }
+                        .heightIn(min = 48.dp)
+                        .wrapContentHeight(),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    textDecoration = TextDecoration.Underline,
+                )
                 HardVpnCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier

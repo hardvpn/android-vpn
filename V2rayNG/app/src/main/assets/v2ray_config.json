@@ -1,6 +1,7 @@
 {
   "stats": {},
   "log": {
+    "access": "none",
     "loglevel": "warning"
   },
   "policy": {
