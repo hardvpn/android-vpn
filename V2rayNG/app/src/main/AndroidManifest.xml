@@ -194,6 +194,17 @@
                 android:value="vpn" />
         </service>
 
+        <!-- Holds the place of the VPN between two tunnels. Never the one Always-on VPN starts. -->
+        <service
+            android:name=".service.SwitchGuardService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="VpnServicePolicy">
+            <intent-filter android:priority="-2">
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
         <!-- OpenVPN tunnel. Runs in the default process, where its engine lives. The low
              priority keeps Always-on VPN starts, which name no service, going to the services
              that can restore a session by themselves. -->

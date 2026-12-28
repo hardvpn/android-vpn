@@ -91,9 +91,4 @@
     <string name="hv_recents_empty">سرورهایی که به آن‌ها وصل شوید اینجا می‌آیند.</string>
     <string name="hv_action_cancel_connect">لغو اتصال</string>
     <string name="hv_my_profiles">پروفایل‌های من</string>
-    <string name="hv_switch_gap_title">نوع اتصال عوض شود؟</string>
-    <string name="hv_switch_gap_message">هنگام جابه‌جایی ممکن است اینترنت چند لحظه بدون VPN باشد و IP واقعی شما دیده شود.</string>
-    <string name="hv_switch_gap_confirm">عوض کن</string>
-    <string name="hv_switch_silent_message">اینترنت بسته مانده تا IP واقعی شما دیده نشود. وقتی برنامه دنبال سرور دیگری می‌گردد، اینترنت چند لحظه بدون VPN است.</string>
-    <string name="hv_switch_silent_confirm">پیدا کردن سرور دیگر</string>
 </resources>

@@ -73,25 +73,4 @@ class SwitchPolicyTest {
         assertTrue(SwitchPolicy.keepsTunnel(ConnectionOwner.None, xrayUp = true, openVpnUp = false))
         assertFalse(SwitchPolicy.keepsTunnel(ConnectionOwner.None, xrayUp = false, openVpnUp = false))
     }
-
-    @Test
-    fun theUserIsWarnedBeforeAnotherKindOfConnection() {
-        fun gap(next: ConnectionOwner, xray: Boolean = false, openVpn: Boolean = false, wireGuard: Boolean = false) =
-            SwitchPolicy.leavesGap(next, xray, openVpn, wireGuard)
-        assertTrue(gap(ConnectionOwner.OpenVpn, xray = true))
-        assertTrue(gap(ConnectionOwner.WireGuard, xray = true))
-        assertTrue(gap(ConnectionOwner.Home, openVpn = true))
-        assertTrue(gap(ConnectionOwner.Home, wireGuard = true))
-        assertTrue(gap(ConnectionOwner.WireGuard, wireGuard = true))
-        assertTrue(gap(ConnectionOwner.None, xray = true))
-        assertFalse(gap(ConnectionOwner.Explore, xray = true))
-        assertFalse(gap(ConnectionOwner.OpenVpn, openVpn = true))
-    }
-
-    @Test
-    fun aFirstConnectionNeedsNoWarning() {
-        ConnectionOwner.entries.forEach {
-            assertFalse(SwitchPolicy.leavesGap(it, xrayUp = false, openVpnUp = false, wireGuardUp = false))
-        }
-    }
 }
