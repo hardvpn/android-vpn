@@ -18,7 +18,12 @@ enum class OpenVpnSessionState { Starting, Connected, Reconnecting, Ended }
  * Shared record of one session between the engine that asked for it and the service that runs it.
  * Holds no Android dependency, so its transitions can be tested on the JVM.
  */
-class OpenVpnSession(val config: OpenVpnConfig) {
+class OpenVpnSession(serverId: String, val config: OpenVpnConfig) {
+
+    /** The server in use; the service replaces it when that one is dead. */
+    @Volatile
+    var serverId: String = serverId
+        private set
 
     private val _state = MutableStateFlow(OpenVpnSessionState.Starting)
     val state: StateFlow<OpenVpnSessionState> = _state.asStateFlow()
@@ -56,6 +61,20 @@ class OpenVpnSession(val config: OpenVpnConfig) {
                     _state.value = OpenVpnSessionState.Reconnecting
                 }
         }
+    }
+
+    /** The connection to the server is gone, while the VPN interface stays up. */
+    @Synchronized
+    fun onServerLost() {
+        failed = false
+        if (_state.value == OpenVpnSessionState.Connected) _state.value = OpenVpnSessionState.Reconnecting
+    }
+
+    /** From here on every event belongs to [id]. */
+    @Synchronized
+    fun onServerReplaced(id: String) {
+        serverId = id
+        failed = false
     }
 
     @Synchronized

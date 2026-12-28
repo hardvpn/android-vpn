@@ -12,8 +12,12 @@ object AutoConnectPolicy {
 
     /** Attempts per kind of server. A server that just answered a test rarely refuses. */
     const val MAX_XRAY_ATTEMPTS = 3
+
+    /** Attempts without a new test. When one fails, testing many at once is faster than guessing. */
+    const val MAX_MEASURED_ATTEMPTS = 1
     const val MAX_WIREGUARD_ATTEMPTS = 3
-    const val MAX_OPENVPN_ATTEMPTS = 4
+    const val MAX_OPENVPN_ATTEMPTS = 3
+    const val MAX_SILENT_OPENVPN_ATTEMPTS = 1
 
     /** Extra time for a faster server to answer after the first one did. */
     const val SETTLE_MS = 600L

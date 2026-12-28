@@ -38,7 +38,16 @@ data class OpenVpnProbeTarget(val id: String, val config: OpenVpnConfig)
 class OpenVpnLatencyProbe(
     private val timeoutMs: Int = 2_000,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** How to reach servers from inside a running tunnel; the default is the usual way out. */
+    private val way: Way = Way(),
 ) {
+    /** [resolve] looks names up, and the other two take a socket out of the tunnel. */
+    class Way(
+        val resolve: (String) -> InetAddress = InetAddress::getByName,
+        val prepareTcp: (Socket) -> Unit = {},
+        val prepareUdp: (DatagramSocket) -> Unit = {},
+    )
+
     /**
      * Emits (server id, milliseconds) as answers arrive. [mayMeasure] is asked before and after
      * each server, because a tunnel that came up meanwhile would falsify the result.
@@ -59,7 +68,7 @@ class OpenVpnLatencyProbe(
     /** Blocks for at most two timeouts plus a DNS lookup. */
     fun probe(config: OpenVpnConfig): Long? = try {
         // Resolved first, so the lookup is not counted as latency.
-        val address = InetSocketAddress(InetAddress.getByName(config.host), config.port)
+        val address = InetSocketAddress(way.resolve(config.host), config.port)
         if (config.protocol == "tcp") probeTcp(address, config) else probeUdp(address, config)
     } catch (_: IOException) {
         null
@@ -70,6 +79,7 @@ class OpenVpnLatencyProbe(
     private fun probeTcp(address: InetSocketAddress, config: OpenVpnConfig): Long? {
         val request = OpenVpnHandshakePacket.build(config) ?: return null
         return Socket().use { socket ->
+            way.prepareTcp(socket)
             val startedAt = System.nanoTime()
             socket.connect(address, timeoutMs)
             val latency = elapsedMs(startedAt)
@@ -89,6 +99,7 @@ class OpenVpnLatencyProbe(
             // A new handshake each time, so a late answer is never matched to a newer request.
             val request = OpenVpnHandshakePacket.build(config) ?: return null
             DatagramSocket().use { socket ->
+                way.prepareUdp(socket)
                 socket.connect(address)
                 socket.soTimeout = timeoutMs
                 val answer = DatagramPacket(ByteArray(MAX_PACKET), MAX_PACKET)

@@ -44,6 +44,10 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
         data object StartSuccess : EngineEvent
         data class StartFailure(val message: String?) : EngineEvent
         data object StopSuccess : EngineEvent
+        /** The server in use does not answer and the daemon looks for another one. */
+        data object Reconnecting : EngineEvent
+        /** The daemon moved the running connection to another server. */
+        data object ServerReplaced : EngineEvent
         data class Traffic(val uplinkTotal: Long, val downlinkTotal: Long) : EngineEvent
         /** One finished test; [delayMs] is negative when the server did not answer. */
         data class PingResult(val requestId: String, val guid: String, val delayMs: Long) : EngineEvent
@@ -68,6 +72,8 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
                 AppConfig.MSG_STATE_START_SUCCESS -> EngineEvent.StartSuccess
                 AppConfig.MSG_STATE_START_FAILURE -> EngineEvent.StartFailure(content)
                 AppConfig.MSG_STATE_STOP_SUCCESS -> EngineEvent.StopSuccess
+                AppConfig.MSG_STATE_RECONNECTING -> EngineEvent.Reconnecting
+                AppConfig.MSG_SERVER_REPLACED -> EngineEvent.ServerReplaced
                 AppConfig.MSG_TRAFFIC_RESULT -> parseTraffic(content)
                 AppConfig.MSG_MEASURE_CONFIG_SUCCESS -> safeIntent.serializable<RealPingResult>("content")
                     ?.let { EngineEvent.PingResult(requestId, it.guid, it.delayMillis) }

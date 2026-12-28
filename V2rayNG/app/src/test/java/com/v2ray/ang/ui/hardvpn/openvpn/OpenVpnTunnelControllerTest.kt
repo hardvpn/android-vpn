@@ -47,7 +47,7 @@ class OpenVpnTunnelControllerTest {
     fun startsDownAndIsUpOnlyAfterTheServerAccepted() {
         val controller = controller()
         assertEquals(TunnelState.DOWN, controller.state())
-        assertEquals(TunnelState.UP, controller.connect(config) { true })
+        assertEquals(TunnelState.UP, controller.connect("a", config) { true })
         assertEquals(TunnelState.UP, controller.state())
         assertEquals(TunnelState.DOWN, controller.disconnect())
         assertEquals(TunnelState.DOWN, controller.disconnect())
@@ -57,14 +57,14 @@ class OpenVpnTunnelControllerTest {
     @Test
     fun refusedSessionIsTakenDown() {
         val controller = controller { it.onCoreEvent("AUTH_FAILED", true) }
-        assertEquals(TunnelState.DOWN, controller.connect(config) { true })
+        assertEquals(TunnelState.DOWN, controller.connect("a", config) { true })
         assertEquals(1, stops)
     }
 
     @Test
     fun silentServerIsTakenDownAfterTheTimeLimit() {
         val controller = controller(connectTimeoutMs = 120L) {}
-        assertEquals(TunnelState.DOWN, controller.connect(config) { true })
+        assertEquals(TunnelState.DOWN, controller.connect("a", config) { true })
         assertEquals(1, stops)
     }
 
@@ -73,12 +73,12 @@ class OpenVpnTunnelControllerTest {
         val silent = controller(answerTimeoutMs = 100L) { session ->
             thread { Thread.sleep(400); session.onCoreEvent("CONNECTED", false) }
         }
-        assertEquals(TunnelState.DOWN, silent.connect(config) { true })
+        assertEquals(TunnelState.DOWN, silent.connect("a", config) { true })
         val slow = controller(answerTimeoutMs = 100L) { session ->
             session.onCoreEvent("CONNECTING", false)
             thread { Thread.sleep(400); session.onCoreEvent("CONNECTED", false) }
         }
-        assertEquals(TunnelState.UP, slow.connect(config) { true })
+        assertEquals(TunnelState.UP, slow.connect("a", config) { true })
     }
 
     @Test
@@ -88,18 +88,18 @@ class OpenVpnTunnelControllerTest {
             it.onCoreEvent("CONNECTED", false)
             wanted = false
         }
-        assertEquals(TunnelState.DOWN, controller.connect(config) { wanted })
+        assertEquals(TunnelState.DOWN, controller.connect("a", config) { wanted })
         assertEquals(1, stops)
-        assertEquals(TunnelState.DOWN, controller.connect(config) { false })
+        assertEquals(TunnelState.DOWN, controller.connect("a", config) { false })
         assertEquals(1, starts)
     }
 
     @Test
     fun unconfirmedStopStaysUnknownAndBlocksTheNextStart() {
         val controller = controller(stopTimeoutMs = 60L, confirmStop = false)
-        controller.connect(config) { true }
+        controller.connect("a", config) { true }
         assertEquals(TunnelState.UNKNOWN, controller.disconnect())
-        assertEquals(TunnelState.UNKNOWN, controller.connect(config) { true })
+        assertEquals(TunnelState.UNKNOWN, controller.connect("a", config) { true })
         assertEquals(1, starts)
     }
 
@@ -107,7 +107,7 @@ class OpenVpnTunnelControllerTest {
     fun stateIsUnknownWhileAStartIsRunning() {
         val inStart = CountDownLatch(1)
         val controller = controller { inStart.countDown() }
-        val session = thread { controller.connect(config) { true } }
+        val session = thread { controller.connect("a", config) { true } }
         inStart.await()
         assertEquals(TunnelState.UNKNOWN, controller.state())
         controller.session!!.onCoreEvent("CONNECTED", false)
@@ -118,7 +118,7 @@ class OpenVpnTunnelControllerTest {
     @Test
     fun startThatAndroidRefusesLeavesNothingBehind() {
         val controller = controller { throw IllegalStateException("not allowed") }
-        assertThrows(IllegalStateException::class.java) { controller.connect(config) { true } }
+        assertThrows(IllegalStateException::class.java) { controller.connect("a", config) { true } }
         assertEquals(TunnelState.DOWN, controller.state())
         assertEquals(0, stops)
     }
@@ -126,7 +126,7 @@ class OpenVpnTunnelControllerTest {
     @Test
     fun lostServerKeepsTheSlotAndRecovers() {
         val controller = controller()
-        controller.connect(config) { true }
+        controller.connect("a", config) { true }
         val session = controller.session!!
         session.onCoreEvent("RECONNECTING", false)
         assertEquals(OpenVpnSessionState.Reconnecting, session.state.value)

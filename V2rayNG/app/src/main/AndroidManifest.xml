@@ -166,6 +166,12 @@
                 android:value="test" />
         </service>
 
+        <!-- Tests servers for the running VPN service, which binds to it. -->
+        <service
+            android:name=".service.ServerTestService"
+            android:exported="false"
+            android:process=":tasks" />
+
         <service
             android:name=".service.SubscriptionUpdateService"
             android:exported="false"

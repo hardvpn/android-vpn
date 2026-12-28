@@ -55,14 +55,6 @@ class CoreTestService : Service() {
     }
 
     /**
-     * Initializes the V2Ray environment.
-     */
-    override fun onCreate() {
-        super.onCreate()
-        CoreNativeManager.initCoreEnv(this)
-    }
-
-    /**
      * Binds the service.
      * @param intent The intent.
      * @return The binder.
@@ -97,6 +89,8 @@ class CoreTestService : Service() {
             getString(R.string.title_real_ping_all_server),
             cancelAction
         )
+        // Loads the core, which on a slow phone can take longer than Android waits for the foreground.
+        CoreNativeManager.initCoreEnv(this)
         val message = intent?.serializable<TestServiceMessage>("content")
         if (message == null) {
             stopSelf(startId)

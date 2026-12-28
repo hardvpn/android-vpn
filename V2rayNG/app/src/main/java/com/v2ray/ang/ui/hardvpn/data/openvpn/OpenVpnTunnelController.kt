@@ -38,10 +38,10 @@ internal class OpenVpnTunnelController(
     )
     val stateChanges: SharedFlow<TunnelState> = _stateChanges.asSharedFlow()
 
-    fun connect(config: OpenVpnConfig, isWanted: () -> Boolean): TunnelState = lock.withLock {
+    fun connect(serverId: String, config: OpenVpnConfig, isWanted: () -> Boolean): TunnelState = lock.withLock {
         if (!isWanted()) return@withLock query()
         if (!takeDown()) return@withLock TunnelState.UNKNOWN
-        val started = OpenVpnSession(config)
+        val started = OpenVpnSession(serverId, config)
         session = started
         try {
             startService()

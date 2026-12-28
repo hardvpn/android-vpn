@@ -6,10 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.hardvpn.openvpn.OpenVpnClient
@@ -19,9 +23,29 @@ import com.v2ray.ang.R
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.helper.NotificationHelper
 import com.v2ray.ang.ui.hardvpn.HardVpnActivity
+import com.v2ray.ang.ui.hardvpn.data.ServerFailover
+import com.v2ray.ang.ui.hardvpn.data.ServerWatch
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnConfig
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnEngine
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnFailoverConnection
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnLatencyProbe
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSession
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSessionState
 import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.UnknownHostException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -55,6 +79,7 @@ class OpenVpnService : VpnService() {
         worker = started
         running = started
         started.start()
+        started.watch()
         // Without it the core notices a Wi-Fi to mobile change only after its ping timeout.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -68,6 +93,7 @@ class OpenVpnService : VpnService() {
 
     private fun onUnderlyingNetworks(target: Worker, networks: Array<Network>?) {
         setUnderlyingNetworks(networks)
+        target.underlying = networks?.firstOrNull()
         target.setOnline(networks != null)
     }
 
@@ -128,7 +154,24 @@ class OpenVpnService : VpnService() {
             .build()
     }
 
-    /** Runs the core for one [session] on its own thread, because the core blocks until the end. */
+    /** The network below the tunnel, asked only where [NetworkMonitor] does not report it. */
+    private fun findUnderlyingNetwork(): Network? {
+        val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        // Android 8.1 and older have no monitor here; remove this once minSdk is 28.
+        @Suppress("DEPRECATION")
+        return connectivity.allNetworks.firstOrNull { network ->
+            connectivity.getNetworkCapabilities(network)?.let {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            } == true
+        }
+    }
+
+    /**
+     * Runs the core for one [session] on its own thread, because the core blocks until the end.
+     * When the server dies the core is started again with another one, while the VPN interface
+     * stays up, so no traffic leaves outside the tunnel.
+     */
     private inner class Worker(val session: OpenVpnSession) : OpenVpnClient.Callback {
 
         @Volatile
@@ -137,33 +180,156 @@ class OpenVpnService : VpnService() {
 
         private var builder: Builder? = null
         private var thread: Thread? = null
+
+        @Volatile
         private var paused = false
         private val stopping = AtomicBoolean(false)
+
+        @Volatile
+        var underlying: Network? = null
+
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val networkChanged = Channel<Unit>(Channel.CONFLATED)
+        private val nextServer = LinkedBlockingQueue<Pair<String, OpenVpnConfig>>()
+
+        /** Counts the starts of the core. */
+        @Volatile
+        private var runs = 0
+
+        /** Keeps the interface up between two servers; the core closes only its own copy. */
+        private var heldInterface: ParcelFileDescriptor? = null
+
+        @Volatile
+        private var permissionLost = false
+
+        @Volatile
+        private var connectedAt = 0L
 
         fun start() {
             thread = thread(name = "OpenVPN") {
                 try {
-                    // Loads the native library, so it must not run on the main thread.
-                    val created = OpenVpnClient(this)
-                    client = created
-                    if (!session.stopRequested) {
-                        val config = session.config
-                        created.run(
-                            config.text.toByteArray(),
-                            config.username.orEmpty().toByteArray(),
-                            config.password.orEmpty().toByteArray(),
-                        )
+                    runCore(session.config)
+                    // A server that never accepted the session is reported and not replaced here.
+                    while (session.state.value != OpenVpnSessionState.Starting && !permissionLost) {
+                        session.onServerLost()
+                        val (id, config) = awaitNextServer() ?: break
+                        session.onServerReplaced(id)
+                        runCore(config)
                     }
                 } catch (e: Throwable) {
                     // Throwable: a missing native library is an Error, not an Exception.
                     LogUtil.e(AppConfig.TAG, "OpenVPN core could not run", e)
                 } finally {
-                    client?.close()
-                    client = null
+                    scope.cancel()
+                    heldInterface?.close()
+                    heldInterface = null
                     Handler(Looper.getMainLooper()).post { stopSelf() }
                 }
             }
         }
+
+        private fun runCore(config: OpenVpnConfig) {
+            // Loads the native library, so it must not run on the main thread.
+            val created = OpenVpnClient(this)
+            client = created
+            runs++
+            try {
+                if (session.stopRequested) return
+                created.run(
+                    config.text.toByteArray(),
+                    config.username.orEmpty().toByteArray(),
+                    config.password.orEmpty().toByteArray(),
+                )
+            } finally {
+                client = null
+                created.close()
+            }
+        }
+
+        private fun awaitNextServer(): Pair<String, OpenVpnConfig>? {
+            while (!session.stopRequested) {
+                nextServer.poll(STOP_REPEAT_MS, TimeUnit.MILLISECONDS)?.let { return it }
+            }
+            return null
+        }
+
+        /** Follows the server for as long as the session lasts and replaces it once it is dead. */
+        fun watch() = scope.launch {
+            session.state.first { it == OpenVpnSessionState.Connected }
+            val power = getSystemService(PowerManager::class.java)
+            val watch = ServerWatch()
+            val connection = OpenVpnFailoverConnection(
+                this@OpenVpnService, session, scope, wayOutsideTunnel(), ::changeServer, ::awaitNetwork,
+            )
+            val failover = ServerFailover(connection, SystemClock::elapsedRealtime)
+            var interruptedAt: Long? = null
+            while (true) {
+                val step = when {
+                    power?.isInteractive == false -> WATCH_STEP_SCREEN_OFF_MS
+                    watch.isWaiting -> WATCH_STEP_WAITING_MS
+                    else -> WATCH_STEP_MS
+                }
+                delay(step)
+                if (paused) continue
+                val now = SystemClock.elapsedRealtime()
+                if (session.state.value == OpenVpnSessionState.Connected) {
+                    interruptedAt = null
+                    val (received, sent) = client?.traffic()?.let { it[0] to it[1] } ?: continue
+                    if (!watch.onSample(sent, received, now)) continue
+                } else {
+                    // The core tries the same server again by itself; most often that is enough.
+                    val since = interruptedAt ?: now.also { interruptedAt = it }
+                    if (client != null && now - since < SAME_SERVER_MS) continue
+                }
+                when (failover.check()) {
+                    ServerFailover.Result.Replaced -> watch.onReplaced()
+                    ServerFailover.Result.StillWorking -> watch.onConfirmed(SystemClock.elapsedRealtime())
+                }
+                interruptedAt = null
+            }
+        }
+
+        private suspend fun changeServer(id: String, config: OpenVpnConfig): Boolean {
+            // The core came back to the same server by itself while others were being tested.
+            if (id == session.serverId && client != null && session.state.value == OpenVpnSessionState.Connected &&
+                SystemClock.elapsedRealtime() - connectedAt < JUST_CONNECTED_MS
+            ) return true
+            val earlier = runs
+            nextServer.clear()
+            nextServer.put(id to config)
+            // Repeated, because the core drops a stop that arrives before it is running.
+            while (runs == earlier) {
+                client?.stop()
+                delay(STEP_MS)
+            }
+            val mine = runs
+            val startedAt = SystemClock.elapsedRealtime()
+            while (runs == mine && client != null) {
+                if (session.state.value == OpenVpnSessionState.Connected) return true
+                if (SystemClock.elapsedRealtime() - startedAt > CONNECT_LIMIT_MS) break
+                delay(STEP_MS)
+            }
+            return false
+        }
+
+        private suspend fun awaitNetwork(ms: Long) {
+            withTimeoutOrNull(ms) { networkChanged.receive() }
+            while (paused) withTimeoutOrNull(OFFLINE_STEP_MS) { networkChanged.receive() }
+        }
+
+        private fun wayOutsideTunnel() = OpenVpnLatencyProbe.Way(
+            resolve = { host ->
+                val network = underlying ?: findUnderlyingNetwork()
+                val addresses = network?.getAllByName(host) ?: arrayOf(InetAddress.getByName(host))
+                addresses.firstOrNull { it.address.size == IPV4_BYTES } ?: addresses.firstOrNull() ?: throw UnknownHostException()
+            },
+            prepareTcp = { socket ->
+                // Android can only protect a socket that has a descriptor, which bind creates.
+                socket.bind(InetSocketAddress(0))
+                this@OpenVpnService.protect(socket)
+            },
+            prepareUdp = { socket -> this@OpenVpnService.protect(socket) },
+        )
 
         /**
          * Ends the core's connect call, after which the worker stops the service. The request is
@@ -172,6 +338,7 @@ class OpenVpnService : VpnService() {
         fun stopCore() {
             session.requestStop()
             if (!stopping.compareAndSet(false, true)) return
+            scope.cancel()
             // Tells a stop by this app from an end by the core, which looks the same in its events.
             if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "OpenVPN: stop requested")
             thread(name = "OpenVPN-stop") {
@@ -189,6 +356,7 @@ class OpenVpnService : VpnService() {
 
         @Synchronized
         fun setOnline(online: Boolean) {
+            networkChanged.trySend(Unit)
             if (online == !paused) return
             paused = !online
             if (online) client?.resume() else client?.pause()
@@ -198,6 +366,7 @@ class OpenVpnService : VpnService() {
             // Release builds keep warnings only, and a test build must show where a server fails.
             if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "OpenVPN event: $name")
             else LogUtil.i(AppConfig.TAG, "OpenVPN event: $name")
+            if (name == "CONNECTED") connectedAt = SystemClock.elapsedRealtime()
             session.onCoreEvent(name, fatal)
         }
 
@@ -230,7 +399,16 @@ class OpenVpnService : VpnService() {
 
         override fun tunEstablish(): Int = try {
             // Null means the VPN permission is gone; the core then ends the session.
-            builder?.setBlocking(false)?.establish()?.detachFd() ?: -1
+            val created = builder?.setBlocking(false)?.establish()
+            if (created == null) {
+                permissionLost = true
+                -1
+            } else {
+                val held = created.dup()
+                heldInterface?.close()
+                heldInterface = held
+                created.detachFd()
+            }
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "OpenVPN interface could not be created", e)
             -1
@@ -249,6 +427,18 @@ class OpenVpnService : VpnService() {
         /** Distinct from the Xray (1) and WireGuard (11) session notifications. */
         private const val NOTIFICATION_ID = 12
         private const val STOP_REPEAT_MS = 200L
+
+        private const val STEP_MS = 50L
+        private const val WATCH_STEP_MS = 1_000L
+        private const val WATCH_STEP_WAITING_MS = 300L
+
+        /** Nobody waits for a page then, and the phone should sleep. */
+        private const val WATCH_STEP_SCREEN_OFF_MS = 15_000L
+        private const val SAME_SERVER_MS = 2_000L
+        private const val CONNECT_LIMIT_MS = 8_000L
+        private const val JUST_CONNECTED_MS = 10_000L
+        private const val OFFLINE_STEP_MS = 2_000L
+        private const val IPV4_BYTES = 4
 
         @Volatile
         private var running: Worker? = null

@@ -430,6 +430,8 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                     HardVpnEngine.EngineEvent.StartSuccess -> onEngineStarted()
                     is HardVpnEngine.EngineEvent.StartFailure -> onEngineFailure(event.message)
                     HardVpnEngine.EngineEvent.StopSuccess -> onEngineStopped()
+                    HardVpnEngine.EngineEvent.Reconnecting -> onEngineReconnecting()
+                    HardVpnEngine.EngineEvent.ServerReplaced -> onServerReplaced()
                     is HardVpnEngine.EngineEvent.Traffic -> onTrafficSample(
                         event.uplinkTotal,
                         event.downlinkTotal
@@ -557,6 +559,25 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         }
         resetTrafficBaseline()
         engine.requestTraffic()
+    }
+
+    /** The daemon keeps the VPN closed to all other ways out until a server answers again. */
+    private fun onEngineReconnecting() {
+        // An automatic connection tests its server itself and moves on by itself.
+        if (_uiState.value.tracksInProcessTunnel || !_uiState.value.isConnected || _uiState.value.autoSearching) return
+        _uiState.value = _uiState.value.copy(
+            phase = ConnectionPhase.Connecting,
+            statusMessage = localized(R.string.hardvpn_ovpn_reconnecting),
+        )
+    }
+
+    private fun onServerReplaced() {
+        if (_uiState.value.tracksInProcessTunnel) return
+        onEngineRunning()
+        if (!_uiState.value.isConnected) return
+        refreshActiveServer()
+        _uiState.value = _uiState.value.copy(recents = repository.recentServers())
+        showBanner(localized(R.string.hardvpn_msg_server_replaced))
     }
 
     private fun onEngineStarted() {
@@ -957,7 +978,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             servers.filter {
                 it.hasMeasuredPing && AutoSelectPolicy.isFresh(repository.listMeasuredAt(it.domain), now)
             },
-        ) { it.pingMs }.take(AutoConnectPolicy.MAX_XRAY_ATTEMPTS)
+        ) { it.pingMs }.take(AutoConnectPolicy.MAX_MEASURED_ATTEMPTS)
         if (justMeasured.any { tryXray(it, verify = true) }) return true
 
         val first = AutoConnectPolicy.testGroup(servers - justMeasured.toSet(), AutoConnectPolicy.FIRST_GROUP)
@@ -972,9 +993,27 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
         val openVpn = _uiState.value.openVpn
         val (failing, working) = openVpn.servers.filter { it.id != failed?.id }.partition { it.id in openVpn.failedIds }
-        return (ServerSpread.order(working) { openVpn.pings[it.id] } + failing)
-            .take(AutoConnectPolicy.MAX_OPENVPN_ATTEMPTS)
+        val candidates = (ServerSpread.order(working) { openVpn.pings[it.id] } + failing).take(AutoConnectPolicy.FIRST_GROUP)
+        val answers = quickOpenVpnTest(candidates.map { it.id })
+        val (answered, silent) = candidates.partition { it.id in answers }
+        // The test does not understand every server, so a few silent ones get a chance as well.
+        return (ServerSpread.order(answered) { answers[it.id] }.take(AutoConnectPolicy.MAX_OPENVPN_ATTEMPTS) +
+                silent.take(AutoConnectPolicy.MAX_SILENT_OPENVPN_ATTEMPTS))
             .any { tryServer(HomeServer(RecentKind.OpenVpn, it.id, it.name, it.countryCode)) }
+    }
+
+    /** Asks many servers at once, because each failed connection costs seconds. */
+    private suspend fun quickOpenVpnTest(ids: List<String>): Map<String, Long> = coroutineScope {
+        val answers = HashMap<String, Long>()
+        val targets = openVpnRepository.probeTargets().filter { it.id in ids }
+        val run = launch { openVpnLatencyProbe.measure(targets) { true }.collect { (id, ms) -> answers[id] = ms } }
+        withTimeoutOrNull(OPENVPN_TEST_LIMIT_MS) {
+            while (run.isActive && answers.isEmpty()) delay(QUICK_TEST_STEP_MS)
+            withTimeoutOrNull(AutoConnectPolicy.SETTLE_MS) { run.join() }
+        }
+        run.cancel()
+        logAutomatic("${answers.size} of ${targets.size} OpenVPN servers answered")
+        HashMap(answers)
     }
 
     /** On a fresh install the first lists may still be on their way, or their download failed. */
@@ -2402,6 +2441,8 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         }
         pendingOpenVpnServer = null
         val operation = connectionOperation
+        // An automatic connection moves on by itself.
+        val chosenByHand = !_uiState.value.autoSearching
         _uiState.value = _uiState.value.copy(
             phase = ConnectionPhase.Connecting,
             statusMessage = null,
@@ -2413,7 +2454,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             val startedAt = SystemClock.elapsedRealtime()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    openVpnEngine.connect(config) { HardVpnConnectionCoordinator.isCurrent(operation) }
+                    openVpnEngine.connect(serverId, config) { HardVpnConnectionCoordinator.isCurrent(operation) }
                 }
             }
             // Superseded or cancelled: the engine already reverted this start.
@@ -2442,6 +2483,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                         phase = ConnectionPhase.Error,
                         statusMessage = localized(R.string.hardvpn_ovpn_connect_failed),
                     )
+                    // A server chosen by hand that is dead: move on instead of leaving it to the user.
+                    if (chosenByHand && NetworkPath.current(app) == NetworkPath.Direct) {
+                        connectAutomatically()
+                    }
                 }
 
                 WireGuardEngine.TunnelState.UNKNOWN -> _uiState.value = _uiState.value.copy(
@@ -2471,8 +2516,20 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                     sessionStartedAt = sessionStartedAt,
                 )
                 if (connected) {
-                    val openVpn = _uiState.value.openVpn
-                    openVpn.servers.firstOrNull { it.id == openVpn.activeServerId }
+                    val serverId = session.serverId
+                    // The service moved the session to another server after this one was lost.
+                    if (serverId != _uiState.value.openVpn.activeServerId) {
+                        updateOpenVpn {
+                            it.copy(
+                                activeServerId = serverId,
+                                selectedServerId = openVpnRepository.selectedServerId(),
+                                failedIds = openVpnRepository.failedServerIds(),
+                            )
+                        }
+                        resetTrafficBaseline()
+                        showBanner(localized(R.string.hardvpn_msg_server_replaced))
+                    }
+                    _uiState.value.openVpn.servers.firstOrNull { it.id == serverId }
                         ?.let { recordRecent(RecentEntry(RecentKind.OpenVpn, it.id, it.name)) }
                 }
             }
@@ -2619,8 +2676,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
         /** Longest wait for one WireGuard or OpenVPN server of an automatic connection; working ones need about two seconds. */
         private const val AUTO_ATTEMPT_TIMEOUT_MS = 10_000L
-        private const val AUTO_VERIFY_TIMEOUT_MS = 5_000L
+        private const val AUTO_VERIFY_TIMEOUT_MS = 3_000L
         private const val QUICK_TEST_STEP_MS = 100L
+        private const val OPENVPN_TEST_LIMIT_MS = 3_000L
         private val MEASURED_LISTS = listOf(ConfigDomain.Home, ConfigDomain.Explore)
 
         private const val CONNECT_TIMEOUT_MS = 30_000L

@@ -33,8 +33,8 @@ class OpenVpnEngine private constructor(context: Context) : ExclusiveTunnel {
      * Connects and blocks until the server accepted the session, it failed, [isWanted] turned
      * false or the time limit passed. UP therefore means a completed OpenVPN handshake.
      */
-    fun connect(config: OpenVpnConfig, isWanted: () -> Boolean): TunnelState {
-        val state = controller.connect(config, isWanted)
+    fun connect(serverId: String, config: OpenVpnConfig, isWanted: () -> Boolean): TunnelState {
+        val state = controller.connect(serverId, config, isWanted)
         LogUtil.i(AppConfig.TAG, "OpenVPN tunnel state after connect: $state")
         return state
     }

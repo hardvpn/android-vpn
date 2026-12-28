@@ -9,9 +9,12 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import android.system.OsConstants
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.IDialerService
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.dto.ConnectionTestResult
@@ -29,6 +32,10 @@ import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.DialerNativeService
 import com.v2ray.ang.service.DialerWebviewService
 import com.v2ray.ang.service.NetworkMonitor
+import com.v2ray.ang.service.TProxyService
+import com.v2ray.ang.ui.hardvpn.data.XrayFailoverConnection
+import com.v2ray.ang.ui.hardvpn.data.ServerFailover
+import com.v2ray.ang.ui.hardvpn.data.ServerWatch
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +43,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -47,6 +56,8 @@ import libv2ray.CoreController
 import libv2ray.ProcessFinder
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 object CoreServiceManager {
 
@@ -70,9 +81,38 @@ object CoreServiceManager {
 
     private const val CORE_STOP_WAIT_MS = 3_000L
 
+    private const val WATCH_START_MS = 4_000L
+    private const val WATCH_STEP_MS = 1_000L
+    private const val WATCH_STEP_WAITING_MS = 300L
+
+    /** Nobody waits for a page then, and the phone should sleep. */
+    private const val WATCH_STEP_SCREEN_OFF_MS = 15_000L
+    private const val OFFLINE_STEP_MS = 2_000L
+    private const val ANSWER_LIMIT_MS = 10_000L
+
     /** Lives as long as the daemon, because closing the core must finish after its service is gone. */
     private val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var coreStopJob: Job? = null
+
+    /** Held while the core of a running session is replaced, so a stop never meets half of it. */
+    private val coreLock = ReentrantLock()
+
+    /** Guards [session] together with the server selection, which the screen owns after a stop. */
+    private val sessionLock = Any()
+
+    /** Identifies the running session; null once it was told to stop. */
+    @Volatile
+    private var session: Any? = null
+    private var watchJob: Job? = null
+
+    @Volatile
+    private var isOnline = true
+
+    @Volatile
+    private var isSearching = false
+
+    /** Signalled after the network of the phone changed. */
+    private val networkChanged = Channel<Unit>(Channel.CONFLATED)
 
     /** Tun descriptor the core was started with, null in the proxy only and root run modes. */
     private var currentVpnInterface: ParcelFileDescriptor? = null
@@ -152,7 +192,12 @@ object CoreServiceManager {
 
         currentVpnInterface = vpnInterface
         launchCore(service, vpnInterface)
+        isOnline = true
+        val started = Any()
+        synchronized(sessionLock) { session = started }
         startNetworkMonitor(service)
+        // Only the VPN mode has a tunnel whose users cannot see that its server is gone.
+        if (vpnInterface != null) watchServer(service, started)
     }
 
     @Throws(Exception::class)
@@ -230,16 +275,20 @@ object CoreServiceManager {
      */
     fun stopCoreLoop(): Boolean {
         connectionTestScope.coroutineContext.cancelChildren()
+        synchronized(sessionLock) { session = null }
+        watchJob?.cancel()
+        watchJob = null
+        isSearching = false
         val service = getService() ?: return false
 
         networkMonitor?.unregister()
         networkMonitor = null
         currentVpnInterface = null
 
-        if (isRunning()) {
+        if (isRunning() || isReloading) {
             coreStopJob = daemonScope.launch {
                 try {
-                    coreController.stopLoop()
+                    coreLock.withLock { if (isRunning()) coreController.stopLoop() }
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
                 }
@@ -278,45 +327,140 @@ object CoreServiceManager {
         val connectivity = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         networkMonitor = NetworkMonitor(
             connectivity = connectivity,
-            onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { reloadCore() },
+            onUnderlyingNetworksChanged = { networks ->
+                isOnline = networks != null
+                serviceControl?.get()?.setUnderlyingNetworks(networks)
+            },
+            onHandover = {
+                session?.let { reloadCore(it) }
+                networkChanged.trySend(Unit)
+            },
         ).also { it.register() }
     }
 
     /**
-     * Restarts the core in place after the upstream network changed: the service, the notification
-     * and the VPN interface all stay up, so nothing of this is visible.
+     * Restarts the core in place after the upstream network changed or its server was replaced: the
+     * service, the notification and the VPN interface all stay up, so nothing of this is visible and
+     * no traffic can leave outside the tunnel meanwhile.
      *
      * The config is rebuilt on purpose, outbound server domains are resolved while building it and
      * an address resolved on a network that is gone can be unusable on the new one.
      *
+     * @param running the session this belongs to; nothing happens once that one ended
+     * @param guid the server to use from now on, null to keep the selected one
      * @return True if the core is running again.
      */
-    private fun reloadCore(): Boolean {
-        if (isReloading) return false
+    private fun reloadCore(running: Any, guid: String? = null): Boolean = coreLock.withLock {
         val service = getService() ?: return false
-        if (!isRunning()) return false
-
-        return try {
-            val tunFd = currentVpnInterface
-
-            isReloading = true
+        val tunFd = currentVpnInterface
+        isReloading = true
+        try {
+            synchronized(sessionLock) {
+                if (session !== running) return false
+                if (guid != null) XrayFailoverConnection.select(service, guid)
+            }
             connectionTestScope.coroutineContext.cancelChildren()
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
-            coreController.stopLoop()
+            if (isRunning()) coreController.stopLoop()
             launchCore(service, tunFd, isReload = true)
 
+            // Stopped meanwhile: the stop still waits for the core, but has removed the notification.
+            if (session !== running) NotificationManager.cancelNotification()
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core", e)
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            // With a watched session another server is tried next.
+            if (watchJob == null) MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
             false
         } finally {
             isReloading = false
         }
+    }
+
+    /**
+     * Follows the server of [running] for as long as the session lasts and replaces it once it is
+     * dead, also while no screen of the app is open.
+     */
+    private fun watchServer(service: Service, running: Any) {
+        watchJob?.cancel()
+        val power = service.getSystemService(PowerManager::class.java)
+        val connection = XrayFailoverConnection(
+            context = service,
+            probe = ::carriesTraffic,
+            reload = { guid -> reloadCore(running, guid) },
+            onSearching = {
+                if (session === running) {
+                    isSearching = true
+                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RECONNECTING, "")
+                }
+            },
+            wait = ::awaitNetwork,
+        )
+        watchJob = daemonScope.launch {
+            val watch = ServerWatch()
+            val failover = ServerFailover(connection, SystemClock::elapsedRealtime)
+            // The first requests need a moment, and an automatic connection tests the server itself.
+            delay(WATCH_START_MS)
+            while (true) {
+                val step = when {
+                    power?.isInteractive == false -> WATCH_STEP_SCREEN_OFF_MS
+                    watch.isWaiting -> WATCH_STEP_WAITING_MS
+                    else -> WATCH_STEP_MS
+                }
+                val moved = withTimeoutOrNull(step) {
+                    networkChanged.receive()
+                } != null
+                if (!isOnline || isReloading) continue
+                if (!moved && isRunning()) {
+                    queryAllOutboundTrafficStats()
+                    val sent = if (SettingsManager.isUsingHevTun()) TProxyService.sentBytes() else null
+                    val totals = trafficTotals()
+                    if (!watch.onSample(sent, totals.proxyDown, SystemClock.elapsedRealtime(), totals.directDown)) continue
+                }
+                val previous = MmkvManager.getSelectServer()
+                val result = failover.check()
+                ensureActive()
+                if (result == ServerFailover.Result.Replaced) {
+                    watch.onReplaced()
+                    val key = if (MmkvManager.getSelectServer() != previous) AppConfig.MSG_SERVER_REPLACED else AppConfig.MSG_STATE_RUNNING
+                    MessageHelper.sendMsg2UI(service, key, "")
+                } else {
+                    watch.onConfirmed(SystemClock.elapsedRealtime())
+                    if (isSearching) MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, "")
+                }
+                isSearching = false
+            }
+        }
+    }
+
+    /** Waits [ms], less after a network change, and in any case until the phone has a network. */
+    private suspend fun awaitNetwork(ms: Long) {
+        withTimeoutOrNull(ms) { networkChanged.receive() }
+        while (!isOnline) withTimeoutOrNull(OFFLINE_STEP_MS) { networkChanged.receive() }
+    }
+
+    /** Sends one small request through the running core. The native call cannot be interrupted. */
+    private suspend fun carriesTraffic(): Boolean {
+        val startedAt = SystemClock.elapsedRealtime()
+        val request = daemonScope.async {
+            val answered = listOf(false, true).any { alternative ->
+                isRunning() && try {
+                    coreController.measureDelay(SettingsManager.getDelayTestUrl(alternative)) >= 0L
+                } catch (e: Exception) {
+                    LogUtil.w(AppConfig.TAG, "StartCore-Manager: The server in use did not answer", e)
+                    false
+                }
+            }
+            // Release builds keep warnings only, and a test build must show how long a server took.
+            if (BuildConfig.TEST_SERVERS) {
+                LogUtil.w(AppConfig.TAG, "Failover: answered=$answered after ${SystemClock.elapsedRealtime() - startedAt} ms")
+            }
+            answered
+        }
+        return withTimeoutOrNull(ANSWER_LIMIT_MS) { request.await() } ?: false
     }
 
     /**
@@ -558,8 +702,11 @@ object CoreServiceManager {
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
-                    if (isRunning()) {
+                    if (isRunning() || session != null) {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
+                        if (isSearching) {
+                            MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RECONNECTING, "")
+                        }
                     } else {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_NOT_RUNNING, "")
                     }

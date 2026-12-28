@@ -38,6 +38,14 @@ class TProxyService(
         init {
             System.loadLibrary("hev-socks5-tunnel")
         }
+
+        /** Bytes the apps of this phone sent into the tunnel, or null when it is not known. */
+        fun sentBytes(): Long? = try {
+            if (TProxyIsRunning()) TProxyGetStats()?.getOrNull(1) else null
+        } catch (e: UnsatisfiedLinkError) {
+            LogUtil.e(AppConfig.TAG, "HevSocks5Tunnel statistics are not available", e)
+            null
+        }
     }
 
     /**
