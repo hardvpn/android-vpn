@@ -962,8 +962,11 @@ val verifyHevJniLibs by tasks.registering {
         }
     }
 }
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }
-    .configureEach { dependsOn(verifyHevJniLibs) }
+// The JniLibFolders tasks read app/libs/<abi>/ first; running before the libraries are built, they
+// leave them out of the APK of a clean checkout.
+tasks.matching {
+    it.name.startsWith("merge") && (it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs"))
+}.configureEach { dependsOn(verifyHevJniLibs) }
 
 // Automatic libv2ray.aar provisioning.
 //
