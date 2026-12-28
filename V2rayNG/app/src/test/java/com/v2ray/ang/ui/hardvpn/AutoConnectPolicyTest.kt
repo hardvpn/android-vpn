@@ -20,7 +20,10 @@ class AutoConnectPolicyTest {
         val servers = List(20) { server("h$it", 100L + it) } + List(20) { server("e$it", 50L + it, ConfigDomain.Explore) } +
                 List(20) { server("u$it") }
         val group = AutoConnectPolicy.testGroup(servers, 12)
-        assertEquals((0..7).map { "e$it" } + (0..3).map { "u$it" }, group.map { it.guid })
+        // Within 50 ms of the best one, whichever section they belong to.
+        assertTrue(group.take(8).all { it.pingMs!! <= 100L })
+        assertEquals(4, group.count { it.guid.startsWith("u") })
+        assertEquals(12, group.distinct().size)
     }
 
     @Test
@@ -33,10 +36,10 @@ class AutoConnectPolicyTest {
     }
 
     @Test
-    fun onlyAnsweringServersAreTriedFastestFirst() {
+    fun onlyAnsweringServersAreTriedAndClearlySlowerOnesLast() {
         val group = listOf(server("a", 10), server("b"), server("c"), server("d"))
-        val order = AutoConnectPolicy.answered(group, mapOf("a" to -1L, "b" to 90L, "c" to 40L))
-        assertEquals(listOf("c" to 40L, "b" to 90L), order.map { it.guid to it.pingMs })
+        val order = AutoConnectPolicy.answered(group, mapOf("a" to -1L, "b" to 190L, "c" to 40L))
+        assertEquals(listOf("c" to 40L, "b" to 190L), order.map { it.guid to it.pingMs })
     }
 
     @Test

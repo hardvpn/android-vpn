@@ -30,6 +30,7 @@ import com.v2ray.ang.ui.hardvpn.data.UpdateRoute
 import com.v2ray.ang.ui.hardvpn.data.networkChanges
 import com.v2ray.ang.ui.hardvpn.data.ServerListUpdateWorker
 import com.v2ray.ang.ui.hardvpn.data.ServerPingRunner
+import com.v2ray.ang.ui.hardvpn.data.ServerSpread
 import com.v2ray.ang.ui.hardvpn.data.SwitchPolicy
 import com.v2ray.ang.ui.hardvpn.data.TunnelResponseMonitor
 import com.v2ray.ang.ui.hardvpn.data.WireGuardConfigSupport
@@ -40,7 +41,6 @@ import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnLatencyProbe
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnRepository
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSessionState
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnUpdateWorker
-import com.v2ray.ang.ui.hardvpn.data.openvpn.openVpnOrder
 import com.v2ray.ang.ui.hardvpn.data.isMissingEncryptionError
 import com.v2ray.ang.ui.hardvpn.data.toOwner
 import com.v2ray.ang.util.LogUtil
@@ -953,9 +953,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
         val servers = awaitXrayServers().filter { it.guid != failed?.id }
         val now = System.currentTimeMillis()
-        val justMeasured = servers.filter {
-            it.hasMeasuredPing && AutoSelectPolicy.isFresh(repository.listMeasuredAt(it.domain), now)
-        }.sortedBy { it.pingMs }.take(AutoConnectPolicy.MAX_XRAY_ATTEMPTS)
+        val justMeasured = ServerSpread.order(
+            servers.filter {
+                it.hasMeasuredPing && AutoSelectPolicy.isFresh(repository.listMeasuredAt(it.domain), now)
+            },
+        ) { it.pingMs }.take(AutoConnectPolicy.MAX_XRAY_ATTEMPTS)
         if (justMeasured.any { tryXray(it, verify = true) }) return true
 
         val first = AutoConnectPolicy.testGroup(servers - justMeasured.toSet(), AutoConnectPolicy.FIRST_GROUP)
@@ -969,8 +971,8 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         ) return true
 
         val openVpn = _uiState.value.openVpn
-        return openVpn.servers.filter { it.id != failed?.id }
-            .sortedWith(compareBy(openVpnOrder(openVpn.pings, openVpn.failedIds)) { it.id })
+        val (failing, working) = openVpn.servers.filter { it.id != failed?.id }.partition { it.id in openVpn.failedIds }
+        return (ServerSpread.order(working) { openVpn.pings[it.id] } + failing)
             .take(AutoConnectPolicy.MAX_OPENVPN_ATTEMPTS)
             .any { tryServer(HomeServer(RecentKind.OpenVpn, it.id, it.name, it.countryCode)) }
     }
@@ -1334,11 +1336,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         if (!HardVpnConnectionCoordinator.isCurrent(operation)) return null
         val measuredAt = if (domain == ConfigDomain.Home) repository.autoPingMeasuredAt() else repository.listMeasuredAt(domain)
         if (AutoSelectPolicy.isFresh(measuredAt, System.currentTimeMillis())) {
-            repository.fastestMeasured(domain)?.let { return it }
+            repository.spreadMeasured(domain)?.let { return it }
         }
-        val candidates = AutoSelectPolicy.pickCandidates(
-            repository.eligibleServers(domain), MAX_AUTO_PING_SERVERS
-        )
+        val candidates = AutoConnectPolicy.testGroup(repository.eligibleServers(domain), MAX_AUTO_PING_SERVERS)
         if (candidates.isEmpty()) return null
 
         val guids = candidates.map { it.guid }
@@ -1361,12 +1361,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         repository.restorePings(earlier)
         loadDomain(domain)
 
-        val best = candidates
-            .filter { (delays[it.guid] ?: 0L) > 0L }
-            .minByOrNull { delays.getValue(it.guid) }
-            ?: return null
+        val best = AutoConnectPolicy.answered(candidates, delays).firstOrNull() ?: return null
         if (domain == ConfigDomain.Home) repository.setAutoPingMeasuredAt(System.currentTimeMillis())
-        return best.copy(pingMs = delays.getValue(best.guid))
+        return best
     }
 
     // ------------------------------------------------------------------

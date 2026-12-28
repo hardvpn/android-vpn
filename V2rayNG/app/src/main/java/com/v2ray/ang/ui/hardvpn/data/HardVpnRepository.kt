@@ -634,11 +634,9 @@ class HardVpnRepository(private val app: AngApplication) {
     // Engine configuration helpers
     // ------------------------------------------------------------------
 
-    /** Returns the fastest server with a real measured ping, if any. */
-    suspend fun fastestMeasured(domain: ConfigDomain): SafeServer? =
-        load(domain).servers
-            .filter { it.hasMeasuredPing }
-            .minByOrNull { it.pingMs ?: Long.MAX_VALUE }
+    /** One of the fastest servers with a real measured ping, if any; see [ServerSpread]. */
+    suspend fun spreadMeasured(domain: ConfigDomain): SafeServer? =
+        ServerSpread.order(load(domain).servers.filter { it.hasMeasuredPing }) { it.pingMs }.firstOrNull()
 
     /** When automatic selection last finished a latency test, 0 when its results are void. */
     fun autoPingMeasuredAt(): Long = MmkvManager.decodeSettingsLong(AUTO_PING_MEASURED_AT, 0L)
