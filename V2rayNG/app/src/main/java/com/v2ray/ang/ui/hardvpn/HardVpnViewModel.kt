@@ -73,6 +73,9 @@ data class UiBanner(
     val isError: Boolean = false,
 )
 
+/** What the user has to accept before the running tunnel is given up. */
+enum class SwitchQuestion { OtherTunnel, WireGuardSilent }
+
 data class HardVpnUiState(
     val destination: HardVpnDestination = HardVpnDestination.Home,
     val phase: ConnectionPhase = ConnectionPhase.Disconnected,
@@ -99,6 +102,7 @@ data class HardVpnUiState(
     val refreshing: Boolean = false,
     val ping: PingUiState = PingUiState(),
     val banner: UiBanner? = null,
+    val switchQuestion: SwitchQuestion? = null,
     val wireGuard: WireGuardUiState = WireGuardUiState(),
     val openVpn: OpenVpnUiState = OpenVpnUiState(),
     val termsAccepted: Boolean = true,
@@ -206,6 +210,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     private val _consentRequest = MutableStateFlow<Intent?>(null)
     val consentRequest: StateFlow<Intent?> = _consentRequest.asStateFlow()
     private var startAfterConsent: (() -> Unit)? = null
+
+    /** What a yes to [HardVpnUiState.switchQuestion] starts. */
+    private var acceptedSwitch: (() -> Unit)? = null
 
     /** The request that runs or waits; requests follow each other through it. */
     private var requestJob: Job? = null
@@ -882,7 +889,34 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     // Connect requests run in this ViewModel, not in the activity: a rotation or theme change in
     // the middle would cancel them there and leave the button locked for good.
 
-    fun connect(domain: ConfigDomain, replaceCurrent: Boolean = false) {
+    /** Runs [start], after the user accepted the moment without a VPN where there will be one. */
+    private fun warnOfGap(next: ConnectionOwner, start: () -> Unit) {
+        val state = _uiState.value
+        val gap = !state.autoSearching && SwitchPolicy.leavesGap(
+            next = next,
+            xrayUp = engineUp && !state.tracksInProcessTunnel,
+            openVpnUp = state.openVpn.activeServerId != null && openVpnEngine.state() == WireGuardEngine.TunnelState.UP,
+            wireGuardUp = state.isConnected && state.wireGuard.activeProfileId != null,
+        )
+        if (gap) ask(SwitchQuestion.OtherTunnel, start) else start()
+    }
+
+    private fun ask(question: SwitchQuestion, onAccepted: () -> Unit) {
+        acceptedSwitch = onAccepted
+        _uiState.value = _uiState.value.copy(switchQuestion = question)
+    }
+
+    fun answerSwitchQuestion(accepted: Boolean) {
+        val start = acceptedSwitch
+        acceptedSwitch = null
+        _uiState.value = _uiState.value.copy(switchQuestion = null)
+        if (accepted) start?.invoke()
+    }
+
+    fun connect(domain: ConfigDomain, replaceCurrent: Boolean = false) =
+        warnOfGap(domain.toOwner()) { startConnect(domain, replaceCurrent) }
+
+    private fun startConnect(domain: ConfigDomain, replaceCurrent: Boolean) {
         stopPing()
         val selected = if (repository.isAutoSelect(domain)) null else repository.selectedGuid(domain)
         request(ConnectTarget(domain.toOwner(), selected)) {
@@ -891,13 +925,21 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun connectWireGuard(profileId: String) {
+        // The server in use needs no new tunnel.
+        if (_uiState.value.wireGuard.activeProfileId == profileId) startConnectWireGuard(profileId)
+        else warnOfGap(ConnectionOwner.WireGuard) { startConnectWireGuard(profileId) }
+    }
+
+    private fun startConnectWireGuard(profileId: String) {
         stopPing()
         request(ConnectTarget(ConnectionOwner.WireGuard, profileId)) {
             if (prepareWireGuardConnection(profileId)) startWithConsent(true, ::startWireGuard)
         }
     }
 
-    fun connectOpenVpn() {
+    fun connectOpenVpn() = warnOfGap(ConnectionOwner.OpenVpn, ::startConnectOpenVpn)
+
+    private fun startConnectOpenVpn() {
         stopPing()
         request(ConnectTarget(ConnectionOwner.OpenVpn, _uiState.value.openVpn.selectedServerId)) {
             if (prepareOpenVpnConnection()) startWithConsent(true, ::startOpenVpn)
@@ -959,7 +1001,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
      * saved WireGuard servers are one group; OpenVPN follows when none of them answers. With
      * [last], that server is tried first.
      */
-    fun connectAutomatically(last: HomeServer? = null) {
+    fun connectAutomatically(last: HomeServer? = null) =
+        warnOfGap(last?.target()?.owner ?: ConnectionOwner.None) { startAutomaticSearch(last) }
+
+    private fun startAutomaticSearch(last: HomeServer? = null) {
         // A tap on the automatic server may skip the attempt with the last one.
         if (automaticJob?.isActive == true && (last != null || _uiState.value.automatic)) return
         val now = SystemClock.elapsedRealtime()
@@ -1498,14 +1543,17 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         engine.requestTraffic()
     }
 
-    /** A server the user chose stays; one the automatic connection chose is replaced. */
+    /**
+     * The dead tunnel stays up and keeps the internet blocked until the user agrees to leave it:
+     * every other server needs a new tunnel, and the real address would show until that one is up.
+     */
     private fun onWireGuardSilent() {
-        val silent = _uiState.value.wireGuard.activeProfileId
-        if (_uiState.value.automatic && silent != null) {
+        val silent = _uiState.value.wireGuard.activeProfileId ?: return
+        ask(SwitchQuestion.WireGuardSilent) {
+            // Disconnected or replaced while the question was open.
+            if (_uiState.value.wireGuard.activeProfileId != silent) return@ask
             wireGuardFailedAt[silent] = SystemClock.elapsedRealtime()
-            connectAutomatically()
-        } else {
-            showBanner(localized(R.string.wg_server_not_responding), isError = true)
+            startAutomaticSearch()
         }
     }
 
@@ -2589,7 +2637,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             statusMessage = localized(R.string.hardvpn_ovpn_connect_failed),
         )
         // A server chosen by hand that is dead: move on instead of leaving it to the user.
-        if (chosenByHand && NetworkPath.current(app) == NetworkPath.Direct) connectAutomatically()
+        if (chosenByHand && NetworkPath.current(app) == NetworkPath.Direct) startAutomaticSearch()
     }
 
     private fun recordOpenVpnResult(serverId: String, connected: Boolean) {

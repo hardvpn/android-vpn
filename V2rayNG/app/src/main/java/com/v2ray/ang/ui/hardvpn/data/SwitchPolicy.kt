@@ -54,5 +54,15 @@ class SwitchPolicy {
             ConnectionOwner.None -> xrayUp || openVpnUp
             ConnectionOwner.WireGuard -> false
         }
+
+        /**
+         * Whether the phone may be without a VPN for a moment on the way to [next], which the user
+         * has to accept first. Another kind of connection needs a new tunnel, and so does another
+         * WireGuard server.
+         */
+        fun leavesGap(next: ConnectionOwner, xrayUp: Boolean, openVpnUp: Boolean, wireGuardUp: Boolean): Boolean =
+            (xrayUp || openVpnUp || wireGuardUp) &&
+                    // Automatic selection may end at any kind.
+                    (next == ConnectionOwner.None || !keepsTunnel(next, xrayUp, openVpnUp))
     }
 }

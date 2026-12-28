@@ -93,4 +93,9 @@
     <string name="hv_recents_empty">Servers you connect to will appear here.</string>
     <string name="hv_action_cancel_connect">Cancel connecting</string>
     <string name="hv_my_profiles">My profiles</string>
+    <string name="hv_switch_gap_title">Switch connection?</string>
+    <string name="hv_switch_gap_message">Your internet may work without the VPN for a moment while switching, and your real IP address may be visible.</string>
+    <string name="hv_switch_gap_confirm">Switch</string>
+    <string name="hv_switch_silent_message">Your internet is blocked so that your real IP address stays hidden. While the app looks for another server, your internet works without the VPN for a moment.</string>
+    <string name="hv_switch_silent_confirm">Find another server</string>
 </resources>

@@ -22,12 +22,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.R
 import com.v2ray.ang.ui.hardvpn.data.ConnectionOwner
 import com.v2ray.ang.ui.hardvpn.data.DonatedServers
 import com.v2ray.ang.util.Utils
@@ -280,6 +282,17 @@ fun HardVpnApp(
                 }
             }
         }
+    }
+
+    state.switchQuestion?.let { question ->
+        val silent = question == SwitchQuestion.WireGuardSilent
+        ConfirmDialog(
+            title = stringResource(if (silent) R.string.wg_server_not_responding else R.string.hv_switch_gap_title),
+            message = stringResource(if (silent) R.string.hv_switch_silent_message else R.string.hv_switch_gap_message),
+            confirmLabel = stringResource(if (silent) R.string.hv_switch_silent_confirm else R.string.hv_switch_gap_confirm),
+            onConfirm = { viewModel.answerSwitchQuestion(true) },
+            onDismiss = { viewModel.answerSwitchQuestion(false) },
+        )
     }
 
     addSourceDomain?.let { domain ->
