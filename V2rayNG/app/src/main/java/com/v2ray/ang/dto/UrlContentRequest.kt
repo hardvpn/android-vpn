@@ -7,6 +7,8 @@ data class UrlContentRequest(
     val totalTimeout: Int = 0,
     /** Limit until the server starts to answer, over all of its addresses; 0 means none. */
     val answerTimeout: Int = 0,
+    /** A longer answer counts as a failure; 0 means no limit. */
+    val maxBytes: Long = 0,
     val httpPort: Int = 0,
     val proxyUsername: String? = null,
     val proxyPassword: String? = null,

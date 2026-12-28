@@ -1,5 +1,7 @@
 package com.v2ray.ang.ui.hardvpn.data.openvpn
 
+import com.v2ray.ang.ui.hardvpn.data.SignedServerList
+import com.v2ray.ang.ui.hardvpn.detectCountryCode
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.io.encoding.Base64
@@ -46,6 +48,16 @@ object OpenVpnFeedParser {
             looksLikeConfig(decoded) -> parseSingle(decoded)
             else -> OpenVpnFeed(emptyList(), 0)
         }
+    }
+
+    /** The profiles of an encrypted list. Items of other kinds are left out. */
+    fun parse(list: SignedServerList): OpenVpnFeed {
+        val profiles = list.items.filter { it.type == SignedServerList.TYPE_OPENVPN }
+        val servers = profiles.mapNotNull { item ->
+            (OpenVpnConfigSanitizer.sanitize(item.data) as? OpenVpnSanitizeResult.Accepted)
+                ?.let { toServer(it.config, item.name, detectCountryCode(item.name)) }
+        }
+        return OpenVpnFeed(servers.distinctBy { it.id }.take(MAX_SERVERS), rejected = profiles.size - servers.size, complete = true)
     }
 
     private fun looksLikeConfig(text: String): Boolean =

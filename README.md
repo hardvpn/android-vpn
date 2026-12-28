@@ -66,6 +66,10 @@ The app builds without any server list. To ship one, copy
 `hardvpn-servers.properties` in the same folder and fill in your links. Git ignores that file. The
 links can still be read from the finished APK, so never put a private link in it.
 
+Lists can also be encrypted and signed by a management server. Save the output of its
+`hv-admin app-config` as `hardvpn-app-config.json` in the same folder, which Git ignores too.
+Every list may have several links: the app moves on to the next one when a link fails.
+
 ## Project layout
 
 | Path | Contents |

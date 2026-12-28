@@ -86,7 +86,7 @@
     <string name="hv_server_change">Change</string>
     <string name="hv_quick_connect">Quick connect</string>
     <string name="hv_auto_server">Automatic server</string>
-    <string name="hv_auto_server_detail">Lowest ping of all servers</string>
+    <string name="hv_auto_server_detail">One of the fastest servers</string>
     <string name="hv_auto_from">Automatic · %1$s</string>
     <string name="hv_auto_short">Automatic</string>
     <string name="hv_auto_short_detail">Fastest</string>

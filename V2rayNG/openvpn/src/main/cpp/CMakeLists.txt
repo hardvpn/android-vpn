@@ -45,11 +45,9 @@ target_compile_definitions(mbedtls PRIVATE
 add_library(hardvpn_lz4 STATIC ${DEPS}/lz4/lib/lz4.c)
 target_include_directories(hardvpn_lz4 PUBLIC ${DEPS}/lz4/lib)
 
-# ovpncli.cpp is compiled together with the JNI glue, as the core requires: its log and
-# transport configuration comes from per-target definitions.
+# openvpn_jni.cpp includes ovpncli.cpp and brings its own tunnel, see MappedTun.
 add_library(hardvpn-openvpn SHARED
         openvpn_jni.cpp
-        ${DEPS}/openvpn3/client/ovpncli.cpp
         ${DEPS}/openvpn3/openvpn/crypto/data_epoch.cpp)
 target_include_directories(hardvpn-openvpn PRIVATE
         ${DEPS}/openvpn3
@@ -59,6 +57,7 @@ target_compile_definitions(hardvpn-openvpn PRIVATE
         ASIO_STANDALONE
         USE_ASIO
         USE_MBEDTLS
+        OPENVPN_EXTERNAL_TUN_FACTORY
         HAVE_LZ4)
 target_compile_options(hardvpn-openvpn PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(hardvpn-openvpn PRIVATE

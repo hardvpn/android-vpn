@@ -5,10 +5,19 @@
 
 #include <jni.h>
 
+#include <arpa/inet.h>
+
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
-#include <ovpncli.hpp>
+// The core as one unit with this file: the tunnel below uses its internal headers, which have to
+// see the same settings everywhere.
+#include <ovpncli.cpp>
+#include <openvpn/tun/builder/client.hpp>
+
+#include "address_map.hpp"
 
 namespace {
 
@@ -39,6 +48,144 @@ std::string to_string(JNIEnv *env, jbyteArray bytes)
     return out;
 }
 
+// The core's own tunnel, with the packets passed through an AddressMap.
+class MappedTun : public TunClient, private TunClientParent
+{
+  public:
+    MappedTun(openvpn_io::io_context &io_context, TunClientFactory &factory, TunClientParent &parent, TransportClient *transport, hardvpn::AddressMap &map)
+        : io_context_(io_context), parent_(parent), map_(map), tun_(factory.new_tun_client_obj(io_context, *this, transport))
+    {
+    }
+
+    void tun_start(const OptionList &options, TransportClient &transport, CryptoDCSettings &crypto) override
+    {
+        tun_->tun_start(options, transport, crypto);
+    }
+
+    void stop() override
+    {
+        tun_->stop();
+    }
+
+    void set_disconnect() override
+    {
+        tun_->set_disconnect();
+    }
+
+    bool tun_send(BufferAllocated &packet) override
+    {
+        map_.inbound(packet.data(), packet.size());
+        return tun_->tun_send(packet);
+    }
+
+    std::string tun_name() const override
+    {
+        return tun_->tun_name();
+    }
+
+    std::string vpn_ip4() const override
+    {
+        return tun_->vpn_ip4();
+    }
+
+    std::string vpn_ip6() const override
+    {
+        return tun_->vpn_ip6();
+    }
+
+    std::string vpn_gw4() const override
+    {
+        return tun_->vpn_gw4();
+    }
+
+    std::string vpn_gw6() const override
+    {
+        return tun_->vpn_gw6();
+    }
+
+    int vpn_mtu() const override
+    {
+        return tun_->vpn_mtu();
+    }
+
+    void apply_push_update(const OptionList &options, TransportClient &transport) override
+    {
+        tun_->apply_push_update(options, transport);
+        // The inner tunnel restarts in a posted task and then calls this object.
+        openvpn_io::post(io_context_, [self = RCPtr<MappedTun>(this)] {});
+    }
+
+  private:
+    void tun_recv(BufferAllocated &packet) override
+    {
+        map_.outbound(packet.data(), packet.size());
+        parent_.tun_recv(packet);
+    }
+
+    void tun_error(const Error::Type error, const std::string &text) override
+    {
+        parent_.tun_error(error, text);
+    }
+
+    void tun_pre_tun_config() override
+    {
+        parent_.tun_pre_tun_config();
+    }
+
+    void tun_pre_route_config() override
+    {
+        parent_.tun_pre_route_config();
+    }
+
+    void tun_connected() override
+    {
+        parent_.tun_connected();
+    }
+
+    void tun_event(ClientEvent::Base::Ptr event) override
+    {
+        parent_.tun_event(std::move(event));
+    }
+
+    openvpn_io::io_context &io_context_;
+    TunClientParent &parent_;
+    hardvpn::AddressMap &map_;
+    TunClient::Ptr tun_;
+};
+
+class MappedTunFactory : public TunClientFactory
+{
+  public:
+    MappedTunFactory(TunClientFactory::Ptr factory, hardvpn::AddressMap &map)
+        : factory_(std::move(factory)), map_(map)
+    {
+    }
+
+    TunClient::Ptr new_tun_client_obj(openvpn_io::io_context &io_context, TunClientParent &parent, TransportClient *transport) override
+    {
+        return new MappedTun(io_context, *factory_, parent, transport, map_);
+    }
+
+    bool layer_2_supported() const override
+    {
+        return factory_->layer_2_supported();
+    }
+
+    bool supports_epoch_data() override
+    {
+        return factory_->supports_epoch_data();
+    }
+
+    void finalize(const bool disconnected) override
+    {
+        factory_->finalize(disconnected);
+    }
+
+  private:
+    TunClientFactory::Ptr factory_;
+    hardvpn::AddressMap &map_;
+};
+
 class Client : public ClientAPI::OpenVPNClient
 {
   public:
@@ -51,6 +198,26 @@ class Client : public ClientAPI::OpenVPNClient
     {
         if (JNIEnv *e = env())
             e->DeleteGlobalRef(callback_);
+    }
+
+    // Same settings as the core's own Android tunnel, see ClientOptions in cliopt.hpp.
+    TunClientFactory *new_tun_factory(const ExternalTun::Config &config, const OptionList &) override
+    {
+        const TunBuilderClient::ClientConfig::Ptr tun = TunBuilderClient::ClientConfig::new_obj();
+        tun->builder = this;
+        tun->tun_prop = config.tun_prop;
+        tun->frame = config.frame;
+        tun->stats = config.stats;
+        tun->eer_factory.reset(new EmulateExcludeRouteFactoryImpl(false));
+        if (config.tun_persist)
+            tun->tun_persist.reset(new TunBuilderClient::TunPersist(true, TunWrapObjRetain::NO_RETAIN, this));
+        return new MappedTunFactory(tun, address_map_);
+    }
+
+    // Called from tun_builder_establish, so on the thread that also moves the packets.
+    hardvpn::AddressMap &address_map()
+    {
+        return address_map_;
     }
 
     // The core refers to these from its own thread only while connect() runs.
@@ -198,6 +365,7 @@ class Client : public ClientAPI::OpenVPNClient
     }
 
     jobject callback_;
+    hardvpn::AddressMap address_map_;
 };
 
 Client *client(jlong handle)
@@ -280,6 +448,35 @@ jlongArray native_traffic(JNIEnv *env, jclass, jlong handle)
     return out;
 }
 
+// Pairs of interface and server side: first the address, then DNS servers. Empty: no mapping.
+jboolean native_map_addresses(JNIEnv *env, jclass, jlong handle, jobjectArray pairs)
+{
+    std::vector<hardvpn::AddressMap::Address> parsed;
+    for (jsize i = 0; i < env->GetArrayLength(pairs); i++)
+    {
+        const auto text = static_cast<jstring>(env->GetObjectArrayElement(pairs, i));
+        const char *chars = text ? env->GetStringUTFChars(text, nullptr) : nullptr;
+        in_addr address{};
+        const bool ok = chars && inet_pton(AF_INET, chars, &address) == 1;
+        if (chars)
+            env->ReleaseStringUTFChars(text, chars);
+        env->DeleteLocalRef(text);
+        if (!ok)
+            return JNI_FALSE;
+        parsed.push_back(address.s_addr);
+    }
+    if (parsed.size() < 2)
+    {
+        client(handle)->address_map().clear();
+        return parsed.empty() ? JNI_TRUE : JNI_FALSE;
+    }
+    std::vector<std::pair<hardvpn::AddressMap::Address, hardvpn::AddressMap::Address>> dns;
+    for (std::size_t i = 2; i + 1 < parsed.size(); i += 2)
+        dns.emplace_back(parsed[i], parsed[i + 1]);
+    client(handle)->address_map().set(parsed[0], parsed[1], std::move(dns));
+    return JNI_TRUE;
+}
+
 void native_destroy(JNIEnv *, jclass, jlong handle)
 {
     delete client(handle);
@@ -322,6 +519,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)
         {"nativeResume", "(J)V", reinterpret_cast<void *>(native_resume)},
         {"nativeReconnect", "(J)V", reinterpret_cast<void *>(native_reconnect)},
         {"nativeTraffic", "(J)[J", reinterpret_cast<void *>(native_traffic)},
+        {"nativeMapAddresses", "(J[Ljava/lang/String;)Z", reinterpret_cast<void *>(native_map_addresses)},
         {"nativeDestroy", "(J)V", reinterpret_cast<void *>(native_destroy)},
     };
     if (env->RegisterNatives(owner, natives, sizeof(natives) / sizeof(natives[0])) != JNI_OK)

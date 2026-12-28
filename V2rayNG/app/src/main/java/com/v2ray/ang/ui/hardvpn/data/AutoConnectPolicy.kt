@@ -37,6 +37,18 @@ object AutoConnectPolicy {
         return known + AutoSelectPolicy.pickCandidates(unknown.shuffled(random), limit - known.size)
     }
 
+    /**
+     * WireGuard servers cannot be tested without connecting, so each of them counts as one of the
+     * servers near the best of [pings] in a draw. Null means that one of the tested ones won.
+     */
+    fun <T> drawUntestable(servers: List<T>, pings: List<Long>, random: Random = Random.Default): T? {
+        if (servers.isEmpty()) return null
+        val measured = pings.filter { it > 0L }
+        // Without any result yet, the tests take only about a second and are the safer way.
+        val limit = ServerSpread.limitMs(measured.minOrNull() ?: return null)
+        return servers.getOrNull(random.nextInt(servers.size + measured.count { it <= limit }))
+    }
+
     /** Servers that answered, in the order of [ServerSpread]. */
     fun answered(
         servers: List<SafeServer>,

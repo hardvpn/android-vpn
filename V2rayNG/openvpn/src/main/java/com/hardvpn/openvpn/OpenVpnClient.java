@@ -76,6 +76,17 @@ public final class OpenVpnClient {
         if (handle != 0) nativeReconnect(handle);
     }
 
+    /**
+     * Keeps using an interface that was opened with other addresses. Call it from
+     * {@link Callback#tunEstablish} only, before returning.
+     *
+     * @param pairs IPv4 addresses, each of the interface followed by the one the server uses:
+     *              first the address of the phone, then the DNS servers. Empty for no mapping.
+     */
+    public synchronized boolean mapAddresses(String... pairs) {
+        return handle != 0 && nativeMapAddresses(handle, pairs);
+    }
+
     /** @return bytes received and bytes sent. */
     public synchronized long[] traffic() {
         return handle != 0 ? nativeTraffic(handle) : new long[]{0L, 0L};
@@ -100,6 +111,8 @@ public final class OpenVpnClient {
     private static native void nativeReconnect(long handle);
 
     private static native long[] nativeTraffic(long handle);
+
+    private static native boolean nativeMapAddresses(long handle, String[] pairs);
 
     private static native void nativeDestroy(long handle);
 }

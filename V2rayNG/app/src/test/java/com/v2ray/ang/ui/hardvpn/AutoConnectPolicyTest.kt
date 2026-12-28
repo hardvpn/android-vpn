@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.random.Random
 
 class AutoConnectPolicyTest {
 
@@ -40,6 +41,21 @@ class AutoConnectPolicyTest {
         val group = listOf(server("a", 10), server("b"), server("c"), server("d"))
         val order = AutoConnectPolicy.answered(group, mapOf("a" to -1L, "b" to 190L, "c" to 40L))
         assertEquals(listOf("c" to 40L, "b" to 190L), order.map { it.guid to it.pingMs })
+    }
+
+    @Test
+    fun aWireGuardServerIsDrawnAsOftenAsAnyOtherGoodServer() {
+        val random = Random(1)
+        // Four of these five are near the best one.
+        val pings = listOf(100L, 120L, 150L, 190L, 900L, -1L)
+        val drawn = List(10_000) { AutoConnectPolicy.drawUntestable(listOf("w"), pings, random) }.count { it == "w" }
+        assertTrue(drawn in 1_800..2_200, "$drawn")
+    }
+
+    @Test
+    fun wireGuardWaitsForTheTestsWhenNothingIsMeasuredYet() {
+        assertNull(AutoConnectPolicy.drawUntestable(listOf("w"), listOf(-1L)))
+        assertNull(AutoConnectPolicy.drawUntestable(emptyList<String>(), listOf(100L)))
     }
 
     @Test

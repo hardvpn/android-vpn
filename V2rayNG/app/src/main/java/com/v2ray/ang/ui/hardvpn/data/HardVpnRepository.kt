@@ -7,6 +7,7 @@ import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.AppLocaleManager
@@ -410,7 +411,10 @@ class HardVpnRepository(private val app: AngApplication) {
 
     private fun isOverdue(sourceId: String): Boolean {
         val item = MmkvManager.decodeSubscription(sourceId) ?: return false
-        return isListOverdue(item.lastUpdated, System.currentTimeMillis(), MmkvManager.decodeServerList(sourceId).size)
+        val signed = BuiltInSources.find(sourceId)?.signed
+        // An encrypted list may be empty on purpose.
+        val servers = if (signed != null && SignedLists.wasLoaded(signed)) 1 else MmkvManager.decodeServerList(sourceId).size
+        return isListOverdue(item.lastUpdated, System.currentTimeMillis(), servers)
     }
 
     private fun isBuiltIn(sourceId: String): Boolean =
@@ -487,13 +491,8 @@ class HardVpnRepository(private val app: AngApplication) {
     private fun downloadSource(sourceId: String, route: UpdateRoute?): RefreshReport {
         val item = MmkvManager.decodeSubscription(sourceId)
             ?: return RefreshReport(requestedSources = 1, failedSources = 1)
-        // The address that worked last comes first; the others are for networks that block it.
-        val urls = BuiltInSources.find(sourceId)?.urls?.sortedByDescending { it == item.url } ?: listOf(item.url)
         val pings = pingsByServer(sourceId)
-        val result = urls.firstNotNullOfOrNull { url ->
-            AngConfigManager.updateConfigViaSub(SubscriptionCache(sourceId, item.copy(url = url)))
-                .takeIf { it.successCount > 0 }
-        }
+        val result = downloadList(sourceId, item).takeIf { it.successCount > 0 }
 
         MmkvManager.encodeSettings(sourceFailureKey(sourceId), result == null)
         ListUpdateFailures.record(sourceId, route, updated = result != null)
@@ -503,6 +502,34 @@ class HardVpnRepository(private val app: AngApplication) {
         } else {
             RefreshReport(requestedSources = 1, failedSources = 1)
         }
+    }
+
+    private fun downloadList(sourceId: String, item: SubscriptionItem): SubscriptionUpdateResult {
+        val source = BuiltInSources.find(sourceId)
+            ?: return AngConfigManager.updateConfigViaSub(SubscriptionCache(sourceId, item))
+        var result = SubscriptionUpdateResult(failureCount = 1)
+        fun replaceWith(text: String): Boolean {
+            result = AngConfigManager.replaceConfigsOfSub(SubscriptionCache(sourceId, item.copy()), text)
+            return result.successCount > 0
+        }
+        val section = source.signed
+        if (section == null) {
+            ListDownload.fromFirst(sourceId, source.urls) { body ->
+                if (replaceWith(body)) ListDownload.Verdict.Stored else ListDownload.Verdict.Unusable
+            }
+            return result
+        }
+        val updated = SignedLists.update(
+            section, sourceId, source.urls, hasServers = MmkvManager.decodeServerList(sourceId).isNotEmpty(),
+        ) { list ->
+            val links = list.items.filter { it.type == SignedServerList.TYPE_LINK }
+            if (links.isEmpty()) MmkvManager.removeServerViaSubid(sourceId)
+            links.isEmpty() || replaceWith(links.joinToString("\n") { it.data.trim() })
+        }
+        if (!updated || result.successCount > 0) return result
+        // Nothing new, or no servers at the moment: the list is up to date in both cases.
+        MmkvManager.encodeSubscription(sourceId, item.copy(lastUpdated = System.currentTimeMillis()))
+        return SubscriptionUpdateResult(successCount = 1)
     }
 
     /** An update gives every server a new id; the result of the last test belongs to the server. */

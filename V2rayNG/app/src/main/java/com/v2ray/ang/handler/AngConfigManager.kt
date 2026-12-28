@@ -558,7 +558,20 @@ object AngConfigManager {
             if (configText.isEmpty()) {
                 return SubscriptionUpdateResult(failureCount = 1)
             }
+            return replaceConfigsOfSub(it, configText, usageInfo)
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Failed to update config via subscription", e)
+            return SubscriptionUpdateResult(failureCount = 1)
+        }
+    }
 
+    /** Replaces the servers of a subscription, but only when [configText] has usable ones. */
+    fun replaceConfigsOfSub(
+        it: SubscriptionCache,
+        configText: String,
+        usageInfo: SubscriptionUsageInfo? = null,
+    ): SubscriptionUpdateResult {
+        try {
             val count = parseConfigViaSub(configText, it.guid, false)
             if (count > 0) {
                 it.subscription.lastUpdated = System.currentTimeMillis()

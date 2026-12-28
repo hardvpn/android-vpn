@@ -1,3 +1,9 @@
+# Encrypted lists: save what `hv-admin app-config` prints on the management server as
+# hardvpn-app-config.json in this folder. Nothing else is needed; this file is for plain
+# subscription links only, and both kinds can be used together. That file is ignored by Git too.
+# Its content key ends up inside the APK: it hides the servers from hosts and networks, not from
+# somebody who takes the app apart.
+#
 # Copy this file to hardvpn-servers.properties (same folder) and fill in your own lists.
 # The copy is ignored by Git: never commit it.
 #

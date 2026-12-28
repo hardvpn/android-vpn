@@ -2,15 +2,15 @@ package com.v2ray.ang.ui.hardvpn.data.openvpn
 
 import android.content.Context
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.hardvpn.data.AndroidKeystoreKeyProvider
 import com.v2ray.ang.ui.hardvpn.data.WireGuardConfigStore
+import com.v2ray.ang.ui.hardvpn.data.ListDownload
+import com.v2ray.ang.ui.hardvpn.data.ListSection
 import com.v2ray.ang.ui.hardvpn.data.ListUpdateFailures
+import com.v2ray.ang.ui.hardvpn.data.SignedLists
 import com.v2ray.ang.ui.hardvpn.data.UpdateRoute
 import com.v2ray.ang.ui.hardvpn.data.isListOverdue
-import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +27,8 @@ data class OpenVpnSource(
     val urls: List<String>,
     /** Copy of the list inside the APK, for a first start on a network that blocks [urls]. */
     val starterAsset: String? = null,
+    /** Set for a list in the publisher's encrypted format. */
+    val signed: Boolean = false,
 )
 
 /** The only server shape screens receive: no address, port, certificate or credential. */
@@ -95,29 +97,6 @@ fun openVpnOrder(pings: Map<String, Long>, failedIds: Set<String>): Comparator<S
 /** Unlike other lists, one that was downloaded empty is not overdue: its last donor withdrew. */
 internal fun isOpenVpnListOverdue(updatedAt: Long, now: Long): Boolean =
     isListOverdue(updatedAt, now, serverCount = 1)
-
-/**
- * Downloads a list by each route in turn until one gives a usable list. A route may be blocked, or
- * answer with a block page instead of the list. [onFailure] gets the route and what it threw.
- */
-fun <Route> refreshOpenVpnByRoutes(
-    routes: List<Route>,
-    onFailure: (Route, Exception) -> Unit = { _, _ -> },
-    download: (Route) -> String,
-): OpenVpnRefreshDecision {
-    for (route in routes) {
-        val body = try {
-            download(route)
-        } catch (e: Exception) {
-            onFailure(route, e)
-            continue
-        }
-        val decision = decideOpenVpnRefresh(body)
-        if (decision is OpenVpnRefreshDecision.Replace) return decision
-        onFailure(route, IOException("Not a server list"))
-    }
-    return OpenVpnRefreshDecision.KeepPrevious
-}
 
 /**
  * Storage and daily refresh of the OpenVPN section.
@@ -226,45 +205,34 @@ class OpenVpnRepository(
         MmkvManager.decodeSettingsLong(KEY_SOURCE_UPDATED + source.id, 0L)
 
     private fun refreshSource(source: OpenVpnSource): Boolean {
-        // This app stays outside its own Xray VPN, so a list that is blocked on the user's network
-        // is reached through the local proxy. Without a running core that port refuses at once.
-        val routes = source.urls.filter { it.startsWith("https://") }
-            .flatMap { listOf(it to SettingsManager.getHttpPort(), it to DIRECT) }
-        val decision = refreshOpenVpnByRoutes(
-            routes = routes,
-            onFailure = { (url, port), e ->
-                val address = source.urls.indexOf(url) + 1
-                val route = if (port == DIRECT) "direct" else "proxy"
-                LogUtil.e(
-                    AppConfig.TAG,
-                    "OpenVPN refresh: no usable list, source=${source.id} address=$address route=$route",
-                    e
-                )
-            },
-        ) { (url, port) ->
-            HttpUtil.getUrlContentWithUserAgent(
-                UrlContentRequest(
-                    url = url,
-                    totalTimeout = DOWNLOAD_TIMEOUT_MS,
-                    answerTimeout = ANSWER_TIMEOUT_MS,
-                    httpPort = port,
-                    proxyUsername = SettingsManager.getSocksUsername(),
-                    proxyPassword = SettingsManager.getSocksPassword(),
-                )
-            )
+        val updated = if (source.signed) {
+            SignedLists.update(ListSection.OpenVpn, source.id, source.urls, hasServers = load(source).isNotEmpty()) { list ->
+                val feed = OpenVpnFeedParser.parse(list)
+                (feed.servers.isNotEmpty() || feed.rejected == 0) && save(source, feed.servers)
+            }
+        } else {
+            ListDownload.fromFirst(source.id, source.urls) { body ->
+                val decision = decideOpenVpnRefresh(body)
+                if (decision is OpenVpnRefreshDecision.Replace && save(source, decision.servers)) ListDownload.Verdict.Stored
+                else ListDownload.Verdict.Unusable
+            }
         }
-        if (decision !is OpenVpnRefreshDecision.Replace) return false
-        return try {
-            store.save(source.id, JsonUtil.toJson(decision.servers.toTypedArray()))
+        if (updated) {
             val now = System.currentTimeMillis()
             MmkvManager.encodeSettings(KEY_LAST_UPDATED, now)
             MmkvManager.encodeSettings(KEY_SOURCE_UPDATED + source.id, now)
+        }
+        return updated
+    }
+
+    private fun save(source: OpenVpnSource, servers: List<OpenVpnServer>): Boolean =
+        try {
+            store.save(source.id, JsonUtil.toJson(servers.toTypedArray()))
             true
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "OpenVPN refresh: save failed, source=${source.id}", e)
             false
         }
-    }
 
     private fun load(source: OpenVpnSource): List<OpenVpnServer> {
         val json = store.load(source.id) ?: return starterList(source)
@@ -285,9 +253,6 @@ class OpenVpnRepository(
     }
 
     private companion object {
-        const val DIRECT = 0
-        const val DOWNLOAD_TIMEOUT_MS = 90_000
-        const val ANSWER_TIMEOUT_MS = 20_000
         const val KEY_ACTIVE = "hardvpn_openvpn_active"
         const val KEY_FAILURES = "hardvpn_openvpn_failures"
         const val KEY_LAST_UPDATED = "hardvpn_openvpn_last_updated"

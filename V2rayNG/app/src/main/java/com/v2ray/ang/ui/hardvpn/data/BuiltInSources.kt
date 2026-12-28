@@ -9,18 +9,20 @@ import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSource
  * A server list shipped with the app. The app downloads it, so servers change without an update.
  *
  * @property id persisted; stays the same when the name or the addresses change
- * @property urls addresses of the same list, tried in order until one answers
+ * @property urls addresses of the same list, tried until one answers
+ * @property signed set for a list in the publisher's encrypted format, see [SignedListReader]
  */
 data class BuiltInSource(
     val id: String,
     val domain: ConfigDomain,
     val name: String,
     val urls: List<String>,
+    val signed: ListSection? = null,
 )
 
 /**
- * The publisher's own lists, set in `hardvpn-servers.properties` when the app is built. That file
- * is not part of the repository. See `hardvpn-servers.properties.example`.
+ * The publisher's own lists, set in `hardvpn-app-config.json` and `hardvpn-servers.properties` when
+ * the app is built. Neither file is part of the repository. See `hardvpn-servers.properties.example`.
  */
 object BuiltInSources {
 
@@ -52,6 +54,8 @@ internal fun renumberedServer(selected: String, name: String?, servers: List<Saf
     return servers.filter { it.displayName == name }.minByOrNull { it.pingMs ?: Long.MAX_VALUE }
 }
 
+private const val SIGNED_SLOT = ".signed"
+
 internal data class ParsedSources(val xray: List<BuiltInSource>, val openVpn: List<OpenVpnSource>)
 
 /** Reads the lines the build writes: slot, name and addresses, separated by tabs and spaces. */
@@ -63,10 +67,11 @@ internal fun parseBuiltInSources(text: String): ParsedSources {
         val id = BuiltInSources.ID_PREFIX + slot.replace('.', '_')
         val urls = addresses.split(' ').filter { it.startsWith("https://") }
         if (urls.isEmpty()) return@forEach
+        val signed = ListSection.entries.firstOrNull { slot == it.key + SIGNED_SLOT }
         when (slot.substringBefore('.')) {
-            "home" -> xray += BuiltInSource(id, ConfigDomain.Home, name, urls)
-            "explore" -> xray += BuiltInSource(id, ConfigDomain.Explore, name, urls)
-            "openvpn" -> openVpn += OpenVpnSource(id, name, urls)
+            "home" -> xray += BuiltInSource(id, ConfigDomain.Home, name, urls, signed)
+            "explore" -> xray += BuiltInSource(id, ConfigDomain.Explore, name, urls, signed)
+            "openvpn" -> openVpn += OpenVpnSource(id, name, urls, signed = signed != null)
         }
     }
     return ParsedSources(xray, openVpn)

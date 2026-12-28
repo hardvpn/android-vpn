@@ -28,6 +28,7 @@ import com.v2ray.ang.ui.hardvpn.data.ServerWatch
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnConfig
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnEngine
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnFailoverConnection
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnInterface
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnLatencyProbe
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSession
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSessionState
@@ -41,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.UnknownHostException
@@ -86,7 +88,7 @@ class OpenVpnService : VpnService() {
             networkMonitor = NetworkMonitor(
                 connectivity = connectivity,
                 onUnderlyingNetworksChanged = { networks -> onUnderlyingNetworks(started, networks) },
-                onHandover = { started.client?.reconnect() },
+                onHandover = { started.onHandover() },
             ).also { it.register() }
         }
     }
@@ -198,6 +200,11 @@ class OpenVpnService : VpnService() {
 
         /** Keeps the interface up between two servers; the core closes only its own copy. */
         private var heldInterface: ParcelFileDescriptor? = null
+        private var heldSettings = OpenVpnInterface()
+        private var settings = OpenVpnInterface()
+
+        @Volatile
+        private var resumedAt = 0L
 
         @Volatile
         private var permissionLost = false
@@ -259,7 +266,7 @@ class OpenVpnService : VpnService() {
             val power = getSystemService(PowerManager::class.java)
             val watch = ServerWatch()
             val connection = OpenVpnFailoverConnection(
-                this@OpenVpnService, session, scope, wayOutsideTunnel(), ::changeServer, ::awaitNetwork,
+                this@OpenVpnService, session, scope, wayOutsideTunnel(), { connectedAt }, ::changeServer, ::awaitNetwork,
             )
             val failover = ServerFailover(connection, SystemClock::elapsedRealtime)
             var interruptedAt: Long? = null
@@ -354,12 +361,22 @@ class OpenVpnService : VpnService() {
             thread?.join()
         }
 
+        /** A resume connects again by itself, and a second attempt would only interrupt it. */
+        fun onHandover() {
+            if (SystemClock.elapsedRealtime() - resumedAt > RESUME_LIMIT_MS) client?.reconnect()
+        }
+
         @Synchronized
         fun setOnline(online: Boolean) {
             networkChanged.trySend(Unit)
             if (online == !paused) return
             paused = !online
-            if (online) client?.resume() else client?.pause()
+            if (online) {
+                resumedAt = SystemClock.elapsedRealtime()
+                client?.resume()
+            } else {
+                client?.pause()
+            }
         }
 
         override fun onEvent(name: String, fatal: Boolean) {
@@ -373,6 +390,7 @@ class OpenVpnService : VpnService() {
         override fun protect(fd: Int): Boolean = this@OpenVpnService.protect(fd)
 
         override fun tunNew(): Boolean {
+            settings = OpenVpnInterface()
             builder = Builder().setSession(getString(R.string.app_name)).apply {
                 // Otherwise Android treats every connection as metered while the VPN is on.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false)
@@ -381,23 +399,40 @@ class OpenVpnService : VpnService() {
         }
 
         override fun tunAddress(address: String, prefix: Int): Boolean =
-            configure { addAddress(address, prefix) }
+            configure { addAddress(address, prefix) }.also { settings.addresses += OpenVpnInterface.Subnet(address, prefix) }
 
         override fun tunRoute(address: String, prefix: Int): Boolean =
-            configure { addRoute(address, prefix) }
+            configure { addRoute(address, prefix) }.also { settings.routes += OpenVpnInterface.Subnet(address, prefix) }
 
         /** The core emulates exclusions with plain routes, so it never asks for one. */
         override fun tunExcludeRoute(address: String, prefix: Int): Boolean = false
 
         override fun tunDns(address: String, unused: Int): Boolean =
-            configure { addDnsServer(address) }
+            configure { addDnsServer(address) }.also { settings.dns += address }
 
         override fun tunSearchDomain(domain: String, unused: Int): Boolean =
             configure { addSearchDomain(domain) }
 
-        override fun tunMtu(mtu: Int): Boolean = configure { setMtu(mtu) }
+        override fun tunMtu(mtu: Int): Boolean = configure { setMtu(mtu) }.also { settings.mtu = mtu }
 
-        override fun tunEstablish(): Int = try {
+        override fun tunEstablish(): Int = reuseInterface() ?: createInterface()
+
+        /** Prevents the moment in which Android routes past the VPN while an interface is replaced. */
+        private fun reuseInterface(): Int? {
+            val held = heldInterface ?: return null
+            // Closed by Android when another VPN took over, but then the session ends as well.
+            val mapping = heldSettings.mappingTo(settings) ?: return null
+            val pairs = mapping.flatMap { (own, assigned) -> listOf(own, assigned) }
+            if (client?.mapAddresses(*pairs.toTypedArray()) != true) return null
+            return try {
+                held.dup().detachFd()
+            } catch (e: IOException) {
+                LogUtil.e(AppConfig.TAG, "OpenVPN interface could not be used again", e)
+                null
+            }
+        }
+
+        private fun createInterface(): Int = try {
             // Null means the VPN permission is gone; the core then ends the session.
             val created = builder?.setBlocking(false)?.establish()
             if (created == null) {
@@ -407,6 +442,8 @@ class OpenVpnService : VpnService() {
                 val held = created.dup()
                 heldInterface?.close()
                 heldInterface = held
+                heldSettings = settings
+                client?.mapAddresses()
                 created.detachFd()
             }
         } catch (e: Exception) {
@@ -438,6 +475,7 @@ class OpenVpnService : VpnService() {
         private const val CONNECT_LIMIT_MS = 8_000L
         private const val JUST_CONNECTED_MS = 10_000L
         private const val OFFLINE_STEP_MS = 2_000L
+        private const val RESUME_LIMIT_MS = 5_000L
         private const val IPV4_BYTES = 4
 
         @Volatile

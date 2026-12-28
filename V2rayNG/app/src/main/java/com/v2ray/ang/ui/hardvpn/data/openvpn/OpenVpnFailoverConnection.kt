@@ -27,6 +27,7 @@ import java.net.URL
  *
  * @param scope outlives one question, because a request on the network cannot be interrupted
  * @param way reaches servers outside the running tunnel
+ * @param connectedAt time of the last completed handshake
  * @param start runs the core on a server and returns true once it is connected
  */
 class OpenVpnFailoverConnection(
@@ -34,6 +35,7 @@ class OpenVpnFailoverConnection(
     private val session: OpenVpnSession,
     private val scope: CoroutineScope,
     private val way: OpenVpnLatencyProbe.Way,
+    private val connectedAt: () -> Long,
     private val start: suspend (id: String, config: OpenVpnConfig) -> Boolean,
     private val wait: suspend (ms: Long) -> Unit,
 ) : ServerFailover.Connection {
@@ -44,8 +46,13 @@ class OpenVpnFailoverConnection(
 
     /** This app uses its own OpenVPN tunnel, so an ordinary request goes through the server. */
     override suspend fun answers(): Boolean {
+        val before = connectedAt()
         val request = scope.async { listOf(false, true).any { requestThroughTunnel(SettingsManager.getDelayTestUrl(it)) } }
-        return withTimeoutOrNull(ANSWER_LIMIT_MS) { request.await() } ?: false
+        return withTimeoutOrNull(ANSWER_LIMIT_MS) {
+            // A new handshake proves the server as well; the core often returns by itself.
+            while (request.isActive && connectedAt() == before) delay(STEP_MS)
+            connectedAt() != before || request.await()
+        } ?: false
     }
 
     private fun requestThroughTunnel(url: String): Boolean = try {

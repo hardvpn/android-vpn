@@ -242,6 +242,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
     private var wireGuardResponse = TunnelResponseMonitor()
 
+    /** Profile ids and when an automatic attempt with them failed. */
+    private val wireGuardFailedAt = HashMap<String, Long>()
+
     /** When the user last cancelled an Xray start, null once the daemon stopped. */
     private var engineStartCancelledAt: Long? = null
     private var initialized = false
@@ -915,8 +918,9 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Connects to the best server of all sections and moves on by itself when one fails: Home and
-     * Explore by ping, then WireGuard, then OpenVPN. With [last], that server is tried first.
+     * Connects to a random good server and moves on by itself when one fails. Home, Explore and the
+     * saved WireGuard servers are one group; OpenVPN follows when none of them answers. With
+     * [last], that server is tried first.
      */
     fun connectAutomatically(last: HomeServer? = null) {
         // A tap on the automatic server may skip the attempt with the last one.
@@ -979,6 +983,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 it.hasMeasuredPing && AutoSelectPolicy.isFresh(repository.listMeasuredAt(it.domain), now)
             },
         ) { it.pingMs }.take(AutoConnectPolicy.MAX_MEASURED_ATTEMPTS)
+        val (resting, ready) = _uiState.value.wireGuard.profiles.filter { it.id != failed?.id }.shuffled().partition { profile ->
+            wireGuardFailedAt[profile.id]?.let { SystemClock.elapsedRealtime() - it < WIREGUARD_REST_MS } == true
+        }
+        val drawn = AutoConnectPolicy.drawUntestable(ready, servers.mapNotNull { it.pingMs })
+        if (drawn != null && tryWireGuard(drawn)) return true
         if (justMeasured.any { tryXray(it, verify = true) }) return true
 
         val first = AutoConnectPolicy.testGroup(servers - justMeasured.toSet(), AutoConnectPolicy.FIRST_GROUP)
@@ -986,10 +995,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         val second = AutoConnectPolicy.testGroup(servers - justMeasured.toSet() - first.toSet(), AutoConnectPolicy.SECOND_GROUP)
         if (testAndConnect(second)) return true
 
-        val profiles = _uiState.value.wireGuard.profiles.filter { it.id != failed?.id }
-        if (profiles.take(AutoConnectPolicy.MAX_WIREGUARD_ATTEMPTS)
-                .any { tryServer(HomeServer(RecentKind.WireGuard, it.id, it.name)) }
-        ) return true
+        if ((ready - setOfNotNull(drawn) + resting).take(AutoConnectPolicy.MAX_WIREGUARD_ATTEMPTS).any { tryWireGuard(it) }) return true
 
         val openVpn = _uiState.value.openVpn
         val (failing, working) = openVpn.servers.filter { it.id != failed?.id }.partition { it.id in openVpn.failedIds }
@@ -1000,6 +1006,12 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         return (ServerSpread.order(answered) { answers[it.id] }.take(AutoConnectPolicy.MAX_OPENVPN_ATTEMPTS) +
                 silent.take(AutoConnectPolicy.MAX_SILENT_OPENVPN_ATTEMPTS))
             .any { tryServer(HomeServer(RecentKind.OpenVpn, it.id, it.name, it.countryCode)) }
+    }
+
+    private suspend fun tryWireGuard(profile: WgProfileUi): Boolean {
+        val connected = tryServer(HomeServer(RecentKind.WireGuard, profile.id, profile.name))
+        if (connected) wireGuardFailedAt -= profile.id else wireGuardFailedAt[profile.id] = SystemClock.elapsedRealtime()
+        return connected
     }
 
     /** Asks many servers at once, because each failed connection costs seconds. */
@@ -1072,7 +1084,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         // Includes the end of the previous tunnel and Android's VPN question.
         _uiState.first { !it.connectRequested }
         // How long Xray takes to start depends on the phone and not on the server; it has its own limit.
-        val limit = if (xray) CONNECT_TIMEOUT_MS + STOP_CONFIRM_TIMEOUT_MS else AUTO_ATTEMPT_TIMEOUT_MS
+        val limit = when {
+            xray -> CONNECT_TIMEOUT_MS + STOP_CONFIRM_TIMEOUT_MS
+            server.kind == RecentKind.WireGuard -> AUTO_WIREGUARD_TIMEOUT_MS
+            else -> AUTO_ATTEMPT_TIMEOUT_MS
+        }
         withTimeoutOrNull(limit) { _uiState.first { !it.isBusy } }
         if (!_uiState.value.isConnected || !isInUse(server)) {
             logAutomatic("${server.kind} did not connect, phase=${_uiState.value.phase}")
@@ -1432,7 +1448,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 onTrafficSample(totals.tx, totals.rx)
                 if (_uiState.value.isConnected &&
                     wireGuardResponse.onSample(totals.rx, totals.tx, SystemClock.elapsedRealtime())
-                ) showBanner(localized(R.string.wg_server_not_responding), isError = true)
+                ) onWireGuardSilent()
             }
             return
         }
@@ -1441,6 +1457,17 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         engine.requestTraffic()
+    }
+
+    /** A server the user chose stays; one the automatic connection chose is replaced. */
+    private fun onWireGuardSilent() {
+        val silent = _uiState.value.wireGuard.activeProfileId
+        if (_uiState.value.automatic && silent != null) {
+            wireGuardFailedAt[silent] = SystemClock.elapsedRealtime()
+            connectAutomatically()
+        } else {
+            showBanner(localized(R.string.wg_server_not_responding), isError = true)
+        }
     }
 
     /** Re-issues a traffic sample immediately, used right after a connect. */
@@ -2676,6 +2703,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
         /** Longest wait for one WireGuard or OpenVPN server of an automatic connection; working ones need about two seconds. */
         private const val AUTO_ATTEMPT_TIMEOUT_MS = 10_000L
+
+        /** WireGuard answers at once or, after a lost packet, only 5 seconds later. */
+        private const val AUTO_WIREGUARD_TIMEOUT_MS = 5_000L
+        private const val WIREGUARD_REST_MS = 30L * 60 * 1000
         private const val AUTO_VERIFY_TIMEOUT_MS = 3_000L
         private const val QUICK_TEST_STEP_MS = 100L
         private const val OPENVPN_TEST_LIMIT_MS = 3_000L

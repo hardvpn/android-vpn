@@ -155,7 +155,8 @@ object HttpUtil {
     ): String {
         var currentUrl = request.url
         var redirects = 0
-        val maxRedirects = 3
+        // A file on GitHub or Google Drive is two or three redirects away from its link.
+        val maxRedirects = 6
 
         while (redirects++ < maxRedirects) {
             if (currentUrl == null) continue
@@ -203,6 +204,9 @@ object HttpUtil {
                     }
 
                     response.isSuccessful -> {
+                        if (request.maxBytes > 0 && response.body?.source()?.request(request.maxBytes + 1) == true) {
+                            throw IOException("Answer is too long")
+                        }
                         onResponseHeaders?.invoke(response.headers)
                         return response.body?.string() ?: ""
                     }

@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -31,6 +32,22 @@ val builtInSources: String = run {
     }
 }
 
+// The encrypted lists: what `hv-admin app-config` prints on the publisher's server, saved as a
+// file next to the one above and ignored by Git as well.
+val signedLists: Map<*, *>? = providers.fileContents(rootProject.layout.projectDirectory.file("hardvpn-app-config.json"))
+    .asText.orNull?.let { JsonSlurper().parseText(it) as Map<*, *> }
+val signedSources: String = (signedLists?.get("links") as? Map<*, *>).orEmpty().entries
+    .filter { (_, urls) -> (urls as List<*>).isNotEmpty() }
+    .joinToString("") { (section, urls) ->
+        val name = requireNotNull(mapOf("home" to "HardVPN", "explore" to "Explore", "openvpn" to "OpenVPN")[section]) {
+            "hardvpn-app-config.json: unknown section $section"
+        }
+        val links = (urls as List<*>).map { it.toString() }
+        require(links.all { it.startsWith("https://") }) { "hardvpn-app-config.json: links must use https://" }
+        "\n$section.signed\t$name\t${links.joinToString(" ")}"
+    }
+val listKeys: String = signedLists?.let { "${it["key_id"]} ${it["content_key"]} ${it["public_key"]}" }.orEmpty()
+
 fun javaString(value: String): String = value.toCharArray().joinToString("", "\"", "\"") { c ->
     when (c) {
         '"' -> "\\\""
@@ -62,7 +79,8 @@ android {
         targetSdk = 37
         versionCode = 760
         versionName = "2.4.0"
-        buildConfigField("String", "BUILT_IN_SOURCES", javaString(builtInSources))
+        buildConfigField("String", "BUILT_IN_SOURCES", javaString(builtInSources + signedSources))
+        buildConfigField("String", "LIST_KEYS", javaString(listKeys))
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
