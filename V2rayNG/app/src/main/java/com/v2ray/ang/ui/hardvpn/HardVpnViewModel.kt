@@ -279,6 +279,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 .collectLatest { if (it != null) watchWireGuard() }
         }
         viewModelScope.launch {
+            _uiState.first { it.isConnected }
+            switchGuard.prepare()
+        }
+        viewModelScope.launch {
             uiState.map { it.isSwitching || it.isBusy }.distinctUntilChanged().collect { if (!it) switchGuard.open() }
         }
         refreshAll()
@@ -2795,7 +2799,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
-        switchGuard.open()
+        switchGuard.close()
         connectTimeoutJob?.cancel()
         engine.close()
     }

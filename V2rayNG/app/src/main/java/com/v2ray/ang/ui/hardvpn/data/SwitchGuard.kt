@@ -33,32 +33,44 @@ class SwitchGuard(private val context: Context) {
     var isBlocking = false
         private set
 
+    /** Call once a tunnel is up: a switch must not have to wait for the service, or go without it. */
+    fun prepare() {
+        if (connection != null) return
+        // Bound and not started, because a search may go on after the app left the screen.
+        val next = Connection()
+        if (context.bindService(Intent(context, SwitchGuardService::class.java), next, Context.BIND_AUTO_CREATE)) connection = next
+        else LogUtil.w(AppConfig.TAG, "Switch guard is not available")
+    }
+
     /** Call before a running tunnel is stopped for another one. */
     suspend fun block() {
-        // Bound and not started, because a search may go on after the app left the screen.
-        val current = connection ?: Connection().also {
-            connection = it
-            context.bindService(Intent(context, SwitchGuardService::class.java), it, Context.BIND_AUTO_CREATE)
-        }
-        withTimeoutOrNull(BIND_LIMIT_MS) { current.bound.await() }
-        val blocked = current.service?.let { withContext(Dispatchers.IO) { it.block() } } ?: false
+        isBlocking = true
+        prepare()
+        val current = connection
+        withTimeoutOrNull(BIND_LIMIT_MS) { current?.bound?.await() }
+        val blocked = current?.service?.let { withContext(Dispatchers.IO) { it.block() } } ?: false
         // The switch was over in the meantime.
-        if (connection !== current) current.service?.open()
-        else isBlocking = blocked
+        if (!isBlocking) current?.service?.open()
         if (!blocked) LogUtil.w(AppConfig.TAG, "Switch without a guard")
+        isBlocking = isBlocking && blocked
     }
 
     /** Call once the switch is over, whatever came of it. */
     fun open() {
+        if (!isBlocking) return
         isBlocking = false
-        val ended = connection ?: return
+        connection?.service?.open()
+    }
+
+    /** Ends the service together with the screen. */
+    fun close() {
+        open()
+        connection?.let(context::unbindService)
         connection = null
-        // Ending the service would do the same, but Android keeps it as long as its VPN is up.
-        ended.service?.open()
-        context.unbindService(ended)
     }
 
     private companion object {
-        const val BIND_LIMIT_MS = 1_000L
+        /** Longer than a busy phone needs to create a service. */
+        const val BIND_LIMIT_MS = 5_000L
     }
 }
