@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit
 import okhttp3.Response
 import okio.AsyncTimeout
 
+/** The server answered, but not with the content. */
+class HttpStatusException(val code: Int) : IOException("Request failed with status code $code")
+
 object HttpUtil {
 
     /**
@@ -212,7 +215,7 @@ object HttpUtil {
                     }
 
                     else -> {
-                        throw IOException("Request failed with status code ${response.code}")
+                        throw HttpStatusException(response.code)
                     }
                 }
             }

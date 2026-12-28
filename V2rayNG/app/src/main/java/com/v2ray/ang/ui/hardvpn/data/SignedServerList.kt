@@ -32,8 +32,11 @@ class SignedServerList(
     /** Where the lists can be found from now on. */
     val links: Map<ListSection, List<String>>,
 ) {
-    /** @property country ISO 3166 code of the address people come out with, when the publisher knows it */
-    data class Item(val type: String, val name: String, val data: String, val country: String? = null)
+    /**
+     * @property id the server's identity in its section; many servers share one name
+     * @property country ISO 3166 code of the address people come out with, when the publisher knows it
+     */
+    data class Item(val id: String, val type: String, val name: String, val data: String, val country: String? = null)
 
     /**
      * The order of two lists. A list with the spare key is newer than every list with the first
@@ -118,6 +121,7 @@ class SignedListReader(contentKey: ByteArray, private val publicKeys: Map<Int, P
     internal fun item(element: JsonElement): SignedServerList.Item? {
         val item = element as? JsonObject ?: return null
         return SignedServerList.Item(
+            id = item["id"]?.asString?.takeIf(ITEM_ID::matches) ?: return null,
             type = item["type"]?.asString ?: return null,
             name = item["name"]?.asString.orEmpty(),
             data = item["data"]?.asString ?: return null,
@@ -134,6 +138,7 @@ class SignedListReader(contentKey: ByteArray, private val publicKeys: Map<Int, P
 
     companion object {
         private val MAGIC = "HVS1".toByteArray()
+        private val ITEM_ID = Regex("[A-Za-z0-9_-]{1,64}")
         private const val KEY_ID_AT = 4
         private const val SECTION_AT = 5
         private const val SEQUENCE_AT = 6

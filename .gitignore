@@ -34,6 +34,7 @@ signing.properties
 # Ignore the publisher's own server lists
 V2rayNG/hardvpn-servers.properties
 V2rayNG/hardvpn-app-config.json
+V2rayNG/hardvpn-starter-lists/
 
 # Ignore the server list of local test builds
 V2rayNG/app/src/testServers/

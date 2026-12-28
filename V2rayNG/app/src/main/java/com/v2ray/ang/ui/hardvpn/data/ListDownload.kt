@@ -4,7 +4,9 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.util.HttpStatusException
 import com.v2ray.ang.util.HttpUtil
+import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import java.io.IOException
 
@@ -17,9 +19,18 @@ object ListDownload {
     /** One way to a list. [address] is its place in the shipped order and the only part ever logged. */
     data class Attempt(val url: String, val address: Int, val proxied: Boolean, val answerTimeoutMs: Int)
 
+    /** @property text null when the place says that its copy is still the one with the known ETag */
+    class Answer(val url: String, val text: String?, val etag: String?)
+
     enum class Verdict { Stored, Unusable, UpToDate }
 
     private const val KEY_LAST_ADDRESS = "hardvpn_list_address_"
+    private const val KEY_RESTS = "hardvpn_list_rests_"
+
+    /** Many phones share one address, so a place that refuses for that reason gets a long pause. */
+    private const val REST_MS = 60 * 60_000L
+    private const val NOT_MODIFIED = 304
+    private val TOO_MANY = setOf(403, 429)
 
     /** A blocked address mostly answers never, so it must not hold up the ones behind it. */
     private const val QUICK_ANSWER_MS = 6_000
@@ -31,21 +42,38 @@ object ListDownload {
     private const val MAX_BYTES = 12L * 1024 * 1024
 
     /**
+     * @param etagOf the ETag of the copy that is already known from an address
      * @param accept stores the list, or finds it unusable, such as the block page of a network. The
      *   stored list then stays and the next place is asked.
      * @return true when the stored list is a downloaded one or as new as the ones that were found
      */
-    fun fromFirst(listId: String, urls: List<String>, accept: (String) -> Verdict): Boolean {
+    fun fromFirst(
+        listId: String,
+        urls: List<String>,
+        etagOf: (String) -> String? = { null },
+        accept: (Answer) -> Verdict,
+    ): Boolean {
         val last = MmkvManager.decodeSettingsString(KEY_LAST_ADDRESS + listId)
-        val end = firstAccepted(attempts(urls, last), ::download, accept) { attempt, e ->
+        val now = System.currentTimeMillis()
+        val rests = JsonUtil.fromJsonSafe(MmkvManager.decodeSettingsString(KEY_RESTS + listId).orEmpty(), Array<Rest>::class.java)
+            .orEmpty().filter { now - it.since in 0 until REST_MS }.toMutableList()
+        val ways = attempts(urls, last).filterNot { attempt -> rests.any { it.url == attempt.url && it.proxied == attempt.proxied } }
+        val end = firstAccepted(ways, { download(it, etagOf(it.url)) }, accept) { attempt, e ->
+            if (e is HttpStatusException && e.code in TOO_MANY) {
+                rests += Rest(attempt.url, attempt.proxied, now)
+                MmkvManager.encodeSettings(KEY_RESTS + listId, JsonUtil.toJson(rests))
+            }
             val route = if (attempt.proxied) "proxy" else "direct"
             // The message of a network error names the host, so only its kind is logged.
-            val reason = if (e.javaClass == IOException::class.java) e.message else e.javaClass.simpleName
+            val reason = if (e.javaClass == IOException::class.java || e is HttpStatusException) e.message else e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "List update: no usable list, list=$listId address=${attempt.address} route=$route, $reason")
         }
         if (end.used != null && end.used.url != last) MmkvManager.encodeSettings(KEY_LAST_ADDRESS + listId, end.used.url)
         return end.used != null || end.upToDate
     }
+
+    /** A refusal on one way says nothing about the other: the VPN has another address. */
+    private data class Rest(val url: String, val proxied: Boolean, val since: Long)
 
     internal fun attempts(urls: List<String>, lastUsed: String?): List<Attempt> {
         val ordered = urls.withIndex().filter { it.value.startsWith("https://") }.sortedByDescending { it.value == lastUsed }
@@ -66,8 +94,8 @@ object ListDownload {
      */
     internal fun firstAccepted(
         attempts: List<Attempt>,
-        download: (Attempt) -> String,
-        accept: (String) -> Verdict,
+        download: (Attempt) -> Answer,
+        accept: (Answer) -> Verdict,
         onFailure: (Attempt, Exception) -> Unit = { _, _ -> },
     ): End {
         val current = mutableSetOf<String>()
@@ -97,8 +125,9 @@ object ListDownload {
         return End(upToDate = current.isNotEmpty())
     }
 
-    private fun download(attempt: Attempt): String = HttpUtil.getUrlContentWithUserAgent(
-        UrlContentRequest(
+    private fun download(attempt: Attempt, knownEtag: String?): Answer {
+        var etag: String? = null
+        val request = UrlContentRequest(
             url = attempt.url,
             totalTimeout = DOWNLOAD_TIMEOUT_MS,
             answerTimeout = attempt.answerTimeoutMs,
@@ -106,6 +135,14 @@ object ListDownload {
             httpPort = if (attempt.proxied) SettingsManager.getHttpPort() else 0,
             proxyUsername = SettingsManager.getSocksUsername(),
             proxyPassword = SettingsManager.getSocksPassword(),
+            requestHeaders = knownEtag?.let { JsonUtil.toJson(mapOf("If-None-Match" to it)) },
         )
-    )
+        val text = try {
+            HttpUtil.getUrlContentWithUserAgent(request) { etag = it["ETag"] }
+        } catch (e: HttpStatusException) {
+            if (e.code != NOT_MODIFIED || knownEtag == null) throw e
+            null
+        }
+        return Answer(attempt.url, text, etag ?: knownEtag.takeIf { text == null })
+    }
 }

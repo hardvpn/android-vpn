@@ -13,6 +13,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.ui.hardvpn.data.UpdateRoute
 import com.v2ray.ang.util.LogUtil
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 /** Keeps the OpenVPN lists at most about a day old, also when the app is never opened. */
 class OpenVpnUpdateWorker(context: Context, params: WorkerParameters) :
@@ -42,6 +43,8 @@ class OpenVpnUpdateWorker(context: Context, params: WorkerParameters) :
                     Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
                 )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                // Random, so that installed apps do not all ask the servers at the same moment.
+                .setInitialDelay(Random.nextLong(CHECK_HOURS * 60), TimeUnit.MINUTES)
                 .build()
             RemoteWorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,

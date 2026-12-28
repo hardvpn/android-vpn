@@ -104,7 +104,7 @@ class SignedServerListTest {
     fun theCountryOfThePublisherWinsOverTheName() {
         val data = "client\ndev tun\nremote 203.0.113.5 443 tcp\n<ca>\nCERTDATA\n</ca>\n"
         fun country(code: Any?): String? {
-            val json = mapOf("type" to "ovpn", "name" to "Germany 37", "cc" to code, "data" to data).filterValues { it != null }
+            val json = mapOf("id" to "k1", "type" to "ovpn", "name" to "Germany 37", "cc" to code, "data" to data).filterValues { it != null }
             val item = checkNotNull(reader.item(Gson().toJsonTree(json)))
             val list = SignedServerList(SignedServerList.Version(1, 1), listOf(item), emptyMap())
             return OpenVpnFeedParser.parse(list).servers.single().countryCode
@@ -114,10 +114,21 @@ class SignedServerListTest {
     }
 
     @Test
+    fun serversOfOneNameStayApart() {
+        val home = reader.read(ListSection.Home, file("home")).items
+        assertEquals(home.size, home.map { it.id }.distinct().size)
+        // The same name and even the same address.
+        val data = "client\ndev tun\nremote 203.0.113.5 443 tcp\n<ca>\nCERTDATA\n</ca>\n"
+        val items = listOf("k1", "k2").map { SignedServerList.Item(it, SignedServerList.TYPE_OPENVPN, "Germany", data) }
+        val servers = OpenVpnFeedParser.parse(SignedServerList(SignedServerList.Version(1, 1), items, emptyMap())).servers
+        assertEquals(listOf("k1", "k2"), servers.map { it.id })
+    }
+
+    @Test
     fun anEmptyOpenVpnListIsIntendedAndUnknownKindsAreSkipped() {
         assertEquals(0, OpenVpnFeedParser.parse(SignedServerList(SignedServerList.Version(1, 1), emptyList(), emptyMap())).rejected)
         val feed = OpenVpnFeedParser.parse(
-            SignedServerList(SignedServerList.Version(1, 1), listOf(SignedServerList.Item("later", "x", "y"), SignedServerList.Item("ovpn", "x", "broken")), emptyMap()),
+            SignedServerList(SignedServerList.Version(1, 1), listOf(SignedServerList.Item("a", "later", "x", "y"), SignedServerList.Item("b", "ovpn", "x", "broken")), emptyMap()),
         )
         assertEquals(0, feed.servers.size)
         assertEquals(1, feed.rejected)

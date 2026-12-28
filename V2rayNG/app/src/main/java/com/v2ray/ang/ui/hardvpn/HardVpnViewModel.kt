@@ -17,6 +17,7 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.service.WireGuardSessionService
 import com.v2ray.ang.ui.hardvpn.data.AutoConnectPolicy
 import com.v2ray.ang.ui.hardvpn.data.AutoSelectPolicy
+import com.v2ray.ang.ui.hardvpn.data.BuiltInSources
 import com.v2ray.ang.ui.hardvpn.data.ConnectTarget
 import com.v2ray.ang.ui.hardvpn.data.ConnectionOwner
 import com.v2ray.ang.ui.hardvpn.data.EngineStopPolicy
@@ -293,11 +294,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         syncSources()
     }
 
-    /** Downloads lists that are missing or about a day old; the others are left alone. */
+    /** Downloads lists that are missing or some hours old; the others are left alone. */
     private fun syncSources(asked: Boolean = false) {
         if (sourceSync?.isActive == true) return
         sourceSync = viewModelScope.launch {
-            repository.syncSources(updateRoute(), asked).forEach { loadDomain(it) }
+            repository.syncSources(updateRoute(), asked, BuiltInSources.OPEN_APP_MAX_AGE_MS).forEach { loadDomain(it) }
         }
     }
 
@@ -2367,7 +2368,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     private fun refreshOpenVpnIfDue() {
         val route = updateRoute() ?: return
         val hasServers = _uiState.value.openVpn.servers.isNotEmpty()
-        if (openVpnRepository.hasDueList(route, hasServers)) refreshOpenVpn(automatic = true)
+        if (openVpnRepository.hasDueList(route, hasServers, BuiltInSources.OPEN_APP_MAX_AGE_MS)) refreshOpenVpn(automatic = true)
     }
 
     /** @param automatic the user did not ask, so only the OpenVPN section shows the outcome */
@@ -2381,7 +2382,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             // An empty section asks for every list, also one that was empty when it was downloaded.
             val dueOnly = automatic && _uiState.value.openVpn.servers.isNotEmpty()
-            val report = openVpnRepository.refresh(updateRoute(), dueOnly)
+            val report = openVpnRepository.refresh(updateRoute(), dueOnly, BuiltInSources.OPEN_APP_MAX_AGE_MS)
             val updated = report.updatedSources > 0
             updateOpenVpn {
                 it.copy(refreshing = false, refreshFailed = if (updated) false else it.refreshFailed || report.failedSources > 0)

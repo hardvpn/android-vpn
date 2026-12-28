@@ -12,6 +12,7 @@ import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.ProfileStorageException
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.ui.hardvpn.ConfigDomain
 import com.v2ray.ang.ui.hardvpn.WgProfileUi
@@ -206,7 +207,7 @@ class HardVpnRepository(private val app: AngApplication) {
             lacksRequiredEncryption(profile.configType, profile.security, profile.method, profile.server)
         ) return null
         val remark = sanitizeName(profile.remarks)
-        val countryCode = countries(sourceId)[profile.remarks] ?: detectCountryCode(remark)
+        val countryCode = countries(sourceId)[guid] ?: detectCountryCode(remark)
         val location = countryDisplayName(countryCode).orEmpty()
         val ping = MmkvManager.decodeServerAffiliationInfo(guid)
             ?.testDelayMillis
@@ -224,7 +225,7 @@ class HardVpnRepository(private val app: AngApplication) {
         )
     }
 
-    /** Countries the publisher's list gave for its servers, by their names. */
+    /** Countries the publisher's list gave for its servers, by GUID. */
     private fun countries(sourceId: String): Map<String, String> {
         val text = MmkvManager.decodeSettingsString(KEY_COUNTRIES + sourceId).orEmpty()
         val (known, parsed) = knownCountries
@@ -370,12 +371,16 @@ class HardVpnRepository(private val app: AngApplication) {
 
     /**
      * Makes the stored sources match [BuiltInSources] and downloads every list that is missing or
-     * older than a day. Returns the sections whose servers changed.
+     * older than [maxAgeMs]. Returns the sections whose servers changed.
      *
      * @param route null without a network, when nothing is downloaded
      * @param asked the user waits for a server, so an earlier failure is no reason to wait
      */
-    suspend fun syncSources(route: UpdateRoute?, asked: Boolean = false): Set<ConfigDomain> = withContext(Dispatchers.IO) {
+    suspend fun syncSources(
+        route: UpdateRoute?,
+        asked: Boolean = false,
+        maxAgeMs: Long = BuiltInSources.MAX_AGE_MS,
+    ): Set<ConfigDomain> = withContext(Dispatchers.IO) {
         val changed = mutableSetOf<ConfigDomain>()
         XRAY_DOMAINS.forEach { domain ->
             sourceIds(domain)
@@ -399,14 +404,15 @@ class HardVpnRepository(private val app: AngApplication) {
                 )
                 storeSourceIds(source.domain, listOf(source.id) + (ids - source.id))
             }
+            if (source.signed != null && withRefreshLock { installStarter(source.id, source.signed) }) changed += source.domain
         }
         XRAY_DOMAINS.forEach { domain ->
             sourceIds(domain).forEach { id ->
                 leaveUpstreamUpdater(id)
-                if (route == null || !isOverdue(id)) return@forEach
+                if (route == null || !isOverdue(id, maxAgeMs)) return@forEach
                 val hasServers = MmkvManager.decodeServerList(id).isNotEmpty()
                 if (!asked && !ListUpdateFailures.mayTry(id, route, hasServers)) return@forEach
-                if (refreshSource(id, route, onlyOverdue = true).updatedSources > 0) changed += domain
+                if (refreshSource(id, route, onlyAfterMs = maxAgeMs).updatedSources > 0) changed += domain
             }
         }
         changed
@@ -420,14 +426,14 @@ class HardVpnRepository(private val app: AngApplication) {
             .onFailure { LogUtil.e(AppConfig.TAG, "HardVPN lists: cancel old update failed, source=$sourceId", it) }
     }
 
-    fun hasOverdueSource(): Boolean = XRAY_DOMAINS.any { domain -> sourceIds(domain).any(::isOverdue) }
+    fun hasOverdueSource(): Boolean = XRAY_DOMAINS.any { domain -> sourceIds(domain).any { isOverdue(it) } }
 
-    private fun isOverdue(sourceId: String): Boolean {
+    private fun isOverdue(sourceId: String, maxAgeMs: Long = BuiltInSources.MAX_AGE_MS): Boolean {
         val item = MmkvManager.decodeSubscription(sourceId) ?: return false
         val signed = BuiltInSources.find(sourceId)?.signed
         // An encrypted list may be empty on purpose.
         val servers = if (signed != null && SignedLists.wasLoaded(signed)) 1 else MmkvManager.decodeServerList(sourceId).size
-        return isListOverdue(item.lastUpdated, System.currentTimeMillis(), servers)
+        return isListOverdue(item.lastUpdated, System.currentTimeMillis(), servers, maxAgeMs)
     }
 
     private fun isBuiltIn(sourceId: String): Boolean =
@@ -485,18 +491,18 @@ class HardVpnRepository(private val app: AngApplication) {
         )
     }
 
-    /** One download at a time, also between the app and the daily update in its own process. */
-    private suspend fun refreshSource(
-        sourceId: String,
-        route: UpdateRoute?,
-        onlyOverdue: Boolean = false,
-    ): RefreshReport =
+    /** @param onlyAfterMs leaves a list alone that was updated less than this time ago */
+    private suspend fun refreshSource(sourceId: String, route: UpdateRoute?, onlyAfterMs: Long? = null): RefreshReport =
+        withRefreshLock {
+            if (onlyAfterMs != null && !isOverdue(sourceId, onlyAfterMs)) RefreshReport() else downloadSource(sourceId, route)
+        }
+
+    /** One change of the lists at a time, also between the app and the daily update in its own process. */
+    private suspend fun <T> withRefreshLock(change: () -> T): T =
         refreshMutex.withLock {
             withContext(Dispatchers.IO) {
                 RandomAccessFile(File(app.filesDir, REFRESH_LOCK), "rw").use { file ->
-                    file.channel.lock().use {
-                        if (onlyOverdue && !isOverdue(sourceId)) RefreshReport() else downloadSource(sourceId, route)
-                    }
+                    file.channel.lock().use { change() }
                 }
             }
         }
@@ -527,27 +533,39 @@ class HardVpnRepository(private val app: AngApplication) {
         }
         val section = source.signed
         if (section == null) {
-            ListDownload.fromFirst(sourceId, source.urls) { body ->
-                if (replaceWith(body)) ListDownload.Verdict.Stored else ListDownload.Verdict.Unusable
+            ListDownload.fromFirst(sourceId, source.urls) { answer ->
+                if (replaceWith(answer.text.orEmpty())) ListDownload.Verdict.Stored else ListDownload.Verdict.Unusable
             }
             return result
         }
         val updated = SignedLists.update(
             section, sourceId, source.urls, hasServers = MmkvManager.decodeServerList(sourceId).isNotEmpty(),
-        ) { list ->
-            val links = list.items.filter { it.type == SignedServerList.TYPE_LINK }
-            if (links.isEmpty()) MmkvManager.removeServerViaSubid(sourceId)
-            val stored = links.isEmpty() || replaceWith(links.joinToString("\n") { it.data.trim() })
-            if (stored) {
-                val countries = links.filter { it.country != null }.joinToString("\n") { it.country + it.name }
-                MmkvManager.encodeSettings(KEY_COUNTRIES + sourceId, countries)
-            }
-            stored
-        }
-        if (!updated || result.successCount > 0) return result
-        // Nothing new, or no servers at the moment: the list is up to date in both cases.
+        ) { store(sourceId, it) }
+        if (!updated) return SubscriptionUpdateResult(failureCount = 1)
         MmkvManager.encodeSubscription(sourceId, item.copy(lastUpdated = System.currentTimeMillis()))
-        return SubscriptionUpdateResult(successCount = 1)
+        return SubscriptionUpdateResult(successCount = 1, configCount = MmkvManager.decodeServerList(sourceId).size)
+    }
+
+    /** The age of the list stays unknown, so the current one is downloaded as soon as possible. */
+    private fun installStarter(sourceId: String, section: ListSection): Boolean =
+        SignedLists.installStarter(app.assets, section) { store(sourceId, it) }
+
+    /** Servers are told apart by the publisher's id, never by their names: many have the same one. */
+    private fun store(sourceId: String, list: SignedServerList): Boolean {
+        val items = list.items.filter { it.type == SignedServerList.TYPE_LINK }.associateBy { "${sourceId}_${it.id}" }
+        if (items.isEmpty()) {
+            MmkvManager.removeServerViaSubid(sourceId)
+        } else {
+            try {
+                if (AngConfigManager.replaceServersOfSub(sourceId, items.mapValues { it.value.data }) == 0) return false
+            } catch (e: ProfileStorageException) {
+                LogUtil.e(AppConfig.TAG, "HardVPN lists: save failed, source=$sourceId", e)
+                return false
+            }
+        }
+        val countries = items.filterValues { it.country != null }.map { (guid, item) -> item.country + guid }
+        MmkvManager.encodeSettings(KEY_COUNTRIES + sourceId, countries.joinToString("\n"))
+        return true
     }
 
     /** An update gives every server a new id; the result of the last test belongs to the server. */
@@ -733,7 +751,7 @@ class HardVpnRepository(private val app: AngApplication) {
         val guid = MmkvManager.getSelectServer() ?: return null
         if (guid.isBlank()) return null
         val profile = MmkvManager.decodeServerConfig(guid) ?: return null
-        return detectCountryCode(sanitizeName(profile.remarks))
+        return countries(profile.subscriptionId)[guid] ?: detectCountryCode(sanitizeName(profile.remarks))
     }
 
     fun hasAnyEngineSelection(): Boolean =

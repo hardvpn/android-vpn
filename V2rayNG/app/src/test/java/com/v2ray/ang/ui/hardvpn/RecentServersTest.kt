@@ -57,7 +57,9 @@ class RecentServersTest {
     }
 
     @Test
-    fun openVpnServersWithTheSameCountryNameStaySeparate() {
+    fun serversWithTheSameCountryNameStaySeparateInEverySection() {
+        val home = addRecent(listOf(entry(RecentKind.Home, "h1", "Germany")), entry(RecentKind.Home, "h2", "Germany"))
+        assertEquals(listOf("h2", "h1"), home.map { it.id })
         val recents = addRecent(listOf(entry(RecentKind.OpenVpn, "o1", "Japan")), entry(RecentKind.OpenVpn, "gone", "Japan"))
         assertEquals(listOf("gone", "o1"), recents.map { it.id })
         assertEquals(listOf("o1"), visibleRecents(state.copy(recents = recents)).map { it.id })

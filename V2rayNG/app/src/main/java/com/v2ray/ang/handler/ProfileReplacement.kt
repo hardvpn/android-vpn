@@ -15,6 +15,8 @@ internal object ProfileReplacement {
         selectedProfile: ProfileItem?,
     ): String? {
         if (profiles.isEmpty()) return null
+        // A list with stable ids still has the selected server, whatever others are called like it.
+        if (currentSelection in profiles) return null
         if (currentSelection.isNullOrBlank()) return profiles.keys.first()
         if (selectedProfile == null) return null
 

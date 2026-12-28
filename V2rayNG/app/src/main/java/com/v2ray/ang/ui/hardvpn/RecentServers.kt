@@ -29,15 +29,8 @@ const val MAX_SHOWN_RECENTS = 3
 
 /** Moves [entry] to the front, replacing an older record of the same server. */
 fun addRecent(entries: List<RecentEntry>, entry: RecentEntry): List<RecentEntry> =
-    (listOf(entry) + entries.filterNot { it.kind == entry.kind && (it.id == entry.id || it.sameRenumbered(entry)) })
+    (listOf(entry) + entries.filterNot { it.kind == entry.kind && it.id == entry.id })
         .take(MAX_STORED_RECENTS)
-
-/**
- * Xray lists give a server a new id on every update. WireGuard and OpenVPN ids are stable, and
- * OpenVPN names are often only the country, so a name never identifies a server there.
- */
-private fun RecentEntry.sameRenumbered(other: RecentEntry): Boolean =
-    (kind == RecentKind.Home || kind == RecentKind.Explore) && name == other.name
 
 private fun SafeServer.toHomeServer(kind: RecentKind) = HomeServer(kind, guid, displayName, countryCode, pingMs, official)
 
@@ -149,8 +142,8 @@ private fun HardVpnUiState.resolve(entry: RecentEntry): HomeServer? = when (entr
 }
 
 /**
- * Recent servers that still exist, without the one Home already describes. An Xray list update
- * gives its servers new ids, so a server is also recognised by its name within its section.
+ * Recent servers that still exist, without the one Home already describes. A server that is gone,
+ * or that a plain list gave a new id, is replaced by the best one of the same name in its section.
  */
 fun visibleRecents(state: HardVpnUiState): List<HomeServer> {
     val current = if (state.showsAutomatic) null else currentHomeServer(state)
@@ -161,7 +154,7 @@ fun visibleRecents(state: HardVpnUiState): List<HomeServer> {
 }
 
 private fun List<SafeServer>.find(entry: RecentEntry): SafeServer? =
-    firstOrNull { it.guid == entry.id } ?: firstOrNull { it.displayName == entry.name }
+    firstOrNull { it.guid == entry.id } ?: filter { it.displayName == entry.name }.minByOrNull { it.pingMs ?: Long.MAX_VALUE }
 
 private val LastNumber = Regex("""(\p{Nd}{1,4})\P{Nd}*$""")
 

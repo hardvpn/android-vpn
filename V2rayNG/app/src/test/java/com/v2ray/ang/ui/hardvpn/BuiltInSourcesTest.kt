@@ -46,6 +46,7 @@ class BuiltInSourcesTest {
         val hour = 3_600_000L
         assertFalse(isListOverdue(now - hour, now, serverCount = 5))
         assertTrue(isListOverdue(now - 24 * hour, now, serverCount = 5))
+        assertTrue(isListOverdue(now - 4 * hour, now, serverCount = 5, maxAgeMs = 3 * hour))
         assertTrue(isListOverdue(now - hour, now, serverCount = 0))
         assertTrue(isListOverdue(-1L, now, serverCount = 5))
         assertTrue(isListOverdue(now + 48 * hour, now, serverCount = 5))

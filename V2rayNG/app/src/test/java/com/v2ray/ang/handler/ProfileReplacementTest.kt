@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Test
 class ProfileReplacementTest {
 
     @Test
+    fun `keeps a selection that the new list still holds`() {
+        val profiles = linkedMapOf(
+            "a" to profile(remarks = "Germany", server = "host"),
+            "b" to profile(remarks = "Germany", server = "moved"),
+        )
+        val result = ProfileReplacement.findSelectedReplacement(profiles, "b", profile(remarks = "Germany", server = "host"))
+        assertNull(result)
+    }
+
+    @Test
     fun `prefers a full match over a remarks-only match`() {
         val profiles = linkedMapOf(
             "remarks" to profile(remarks = "selected", server = "other"),

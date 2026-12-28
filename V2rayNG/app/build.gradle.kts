@@ -50,6 +50,13 @@ val listKeys: String = signedLists?.let { config ->
     listOfNotNull(config["key_id"], config["content_key"], config["public_key"], config["spare_public_key"]).joinToString(" ")
 }.orEmpty()
 
+// The encrypted lists for the first start: home.txt, explore.txt and openvpn.txt as
+// `hv-admin app-lists` writes them, in a folder that Git ignores. Everything here reaches the APK.
+val starterLists: File = rootProject.file("hardvpn-starter-lists")
+starterLists.list()?.forEach { name ->
+    require(name in setOf("home.txt", "explore.txt", "openvpn.txt")) { "hardvpn-starter-lists: unexpected file $name" }
+}
+
 fun javaString(value: String): String = value.toCharArray().joinToString("", "\"", "\"") { c ->
     when (c) {
         '"' -> "\\\""
@@ -136,6 +143,7 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("libs")
+            assets.srcDir(starterLists)
         }
         // A copy of the public test list, for networks that block its site. Like TEST_SERVERS, it
         // never reaches a Play Store release.

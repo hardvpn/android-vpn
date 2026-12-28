@@ -1,6 +1,7 @@
 package com.v2ray.ang.ui.hardvpn
 
 import com.v2ray.ang.ui.hardvpn.data.ListDownload
+import com.v2ray.ang.ui.hardvpn.data.ListDownload.Answer
 import com.v2ray.ang.ui.hardvpn.data.ListDownload.Verdict
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -29,11 +30,11 @@ class ListDownloadTest {
             download = { attempt ->
                 when (attempt.url) {
                     a -> throw IOException("refused")
-                    b -> "<html>blocked</html>"
-                    else -> "list"
+                    b -> Answer(b, "<html>blocked</html>", null)
+                    else -> Answer(c, "list", null)
                 }
             },
-            accept = { if (it == "list") Verdict.Stored else Verdict.Unusable },
+            accept = { if (it.text == "list") Verdict.Stored else Verdict.Unusable },
             onFailure = { attempt, _ -> failed += attempt.url },
         )
         assertEquals(c, used.used?.url)
@@ -46,8 +47,8 @@ class ListDownloadTest {
             val asked = mutableListOf<String>()
             val end = ListDownload.firstAccepted(
                 attempts = ListDownload.attempts(listOf(a, b, c), null),
-                download = { asked += it.url; it.url },
-                accept = { answers[listOf(a, b, c).indexOf(it)] },
+                download = { asked += it.url; Answer(it.url, "", null) },
+                accept = { answers[listOf(a, b, c).indexOf(it.url)] },
             )
             return end to asked
         }

@@ -5,10 +5,12 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.hardvpn.data.AndroidKeystoreKeyProvider
 import com.v2ray.ang.ui.hardvpn.data.WireGuardConfigStore
+import com.v2ray.ang.ui.hardvpn.data.BuiltInSources
 import com.v2ray.ang.ui.hardvpn.data.ListDownload
 import com.v2ray.ang.ui.hardvpn.data.ListSection
 import com.v2ray.ang.ui.hardvpn.data.ListUpdateFailures
 import com.v2ray.ang.ui.hardvpn.data.SignedLists
+import com.v2ray.ang.ui.hardvpn.data.SignedServerList
 import com.v2ray.ang.ui.hardvpn.data.UpdateRoute
 import com.v2ray.ang.ui.hardvpn.data.isListOverdue
 import com.v2ray.ang.util.JsonUtil
@@ -95,8 +97,8 @@ fun openVpnOrder(pings: Map<String, Long>, failedIds: Set<String>): Comparator<S
     compareBy({ it in failedIds }, { pings[it] ?: Long.MAX_VALUE })
 
 /** Unlike other lists, one that was downloaded empty is not overdue: its last donor withdrew. */
-internal fun isOpenVpnListOverdue(updatedAt: Long, now: Long): Boolean =
-    isListOverdue(updatedAt, now, serverCount = 1)
+internal fun isOpenVpnListOverdue(updatedAt: Long, now: Long, maxAgeMs: Long = BuiltInSources.MAX_AGE_MS): Boolean =
+    isListOverdue(updatedAt, now, serverCount = 1, maxAgeMs)
 
 /**
  * Storage and daily refresh of the OpenVPN section.
@@ -117,6 +119,9 @@ class OpenVpnRepository(
     private val starterLists = ConcurrentHashMap<String, List<OpenVpnServer>>()
 
     suspend fun servers(): List<OpenVpnServerUi> = withContext(Dispatchers.IO) {
+        sources.filter { it.signed }.forEach { source ->
+            SignedLists.installStarter(assets, ListSection.OpenVpn) { store(source, it) }
+        }
         sources.flatMap { source ->
             load(source).map { OpenVpnServerUi(it.id, it.name, it.countryCode, source.name) }
         }.distinctBy { it.id }
@@ -175,11 +180,12 @@ class OpenVpnRepository(
     /** Time of the last download of the source that waits longest; 0 when one never succeeded. */
     fun oldestUpdateAt(): Long = sources.minOfOrNull { updatedAt(it) } ?: 0L
 
-    /** A list is about a day old and its last failure, if any, is long enough ago for [route]. */
-    fun hasDueList(route: UpdateRoute, hasServers: Boolean): Boolean = sources.any { isDue(it, route, hasServers) }
+    /** A list is older than [maxAgeMs] and its last failure, if any, is long enough ago for [route]. */
+    fun hasDueList(route: UpdateRoute, hasServers: Boolean, maxAgeMs: Long): Boolean =
+        sources.any { isDue(it, route, hasServers, maxAgeMs) }
 
-    private fun isDue(source: OpenVpnSource, route: UpdateRoute, hasServers: Boolean): Boolean =
-        isOpenVpnListOverdue(updatedAt(source), System.currentTimeMillis()) &&
+    private fun isDue(source: OpenVpnSource, route: UpdateRoute, hasServers: Boolean, maxAgeMs: Long): Boolean =
+        isOpenVpnListOverdue(updatedAt(source), System.currentTimeMillis(), maxAgeMs) &&
                 ListUpdateFailures.mayTry(source.id, route, hasServers)
 
     fun hasOverdueList(): Boolean =
@@ -189,9 +195,10 @@ class OpenVpnRepository(
     suspend fun refresh(
         route: UpdateRoute?,
         dueOnly: Boolean = false,
+        maxAgeMs: Long = BuiltInSources.MAX_AGE_MS,
     ): OpenVpnRefreshReport = withContext(Dispatchers.IO) {
         val results = sources
-            .filter { !dueOnly || (route != null && isDue(it, route, hasServers = true)) }
+            .filter { !dueOnly || (route != null && isDue(it, route, hasServers = true, maxAgeMs)) }
             .map { source ->
                 refreshSource(source).also { ListUpdateFailures.record(source.id, route, updated = it) }
             }
@@ -206,13 +213,10 @@ class OpenVpnRepository(
 
     private fun refreshSource(source: OpenVpnSource): Boolean {
         val updated = if (source.signed) {
-            SignedLists.update(ListSection.OpenVpn, source.id, source.urls, hasServers = load(source).isNotEmpty()) { list ->
-                val feed = OpenVpnFeedParser.parse(list)
-                (feed.servers.isNotEmpty() || feed.rejected == 0) && save(source, feed.servers)
-            }
+            SignedLists.update(ListSection.OpenVpn, source.id, source.urls, hasServers = load(source).isNotEmpty()) { store(source, it) }
         } else {
-            ListDownload.fromFirst(source.id, source.urls) { body ->
-                val decision = decideOpenVpnRefresh(body)
+            ListDownload.fromFirst(source.id, source.urls) { answer ->
+                val decision = decideOpenVpnRefresh(answer.text)
                 if (decision is OpenVpnRefreshDecision.Replace && save(source, decision.servers)) ListDownload.Verdict.Stored
                 else ListDownload.Verdict.Unusable
             }
@@ -223,6 +227,11 @@ class OpenVpnRepository(
             MmkvManager.encodeSettings(KEY_SOURCE_UPDATED + source.id, now)
         }
         return updated
+    }
+
+    private fun store(source: OpenVpnSource, list: SignedServerList): Boolean {
+        val feed = OpenVpnFeedParser.parse(list)
+        return (feed.servers.isNotEmpty() || feed.rejected == 0) && save(source, feed.servers)
     }
 
     private fun save(source: OpenVpnSource, servers: List<OpenVpnServer>): Boolean =

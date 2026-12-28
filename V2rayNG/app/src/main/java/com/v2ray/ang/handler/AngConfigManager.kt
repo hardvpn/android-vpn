@@ -594,6 +594,22 @@ object AngConfigManager {
     }
 
     /**
+     * Replaces the servers of a subscription by [links], a share link for each server GUID. Servers
+     * that keep their GUID keep their test result and selection too. Links that are not understood
+     * are left out; nothing changes when none is.
+     *
+     * @return The number of servers stored.
+     */
+    fun replaceServersOfSub(subId: String, links: Map<String, String>): Int {
+        val subItem = MmkvManager.decodeSubscription(subId)
+        val profiles = links.entries.reversed().mapNotNull { (guid, link) ->
+            parseConfig(link.trim(), subId, subItem)?.let { guid to it }
+        }.toMap()
+        MmkvManager.saveServerProfiles(profiles, rawConfigs = emptyMap(), subscriptionId = subId, append = false)
+        return profiles.size
+    }
+
+    /**
      * Removes invalid server configurations for a subscription.
      *
      * @param subId The subscription ID.

@@ -31,6 +31,9 @@ object BuiltInSources {
     /** Below a day, because the background check runs every six hours. */
     const val MAX_AGE_MS = 20L * 60 * 60 * 1000
 
+    /** While the app is open. An unchanged list costs the server almost nothing. */
+    const val OPEN_APP_MAX_AGE_MS = 3L * 60 * 60 * 1000
+
     private val configured = parseBuiltInSources(BuildConfig.BUILT_IN_SOURCES)
 
     val xray: List<BuiltInSource> = listOfNotNull(
@@ -44,9 +47,14 @@ object BuiltInSources {
     fun find(sourceId: String): BuiltInSource? = xray.firstOrNull { it.id == sourceId }
 }
 
-/** True for a list that is empty or was not downloaded for about a day. A clock set back counts. */
-internal fun isListOverdue(lastUpdatedMs: Long, nowMs: Long, serverCount: Int): Boolean =
-    serverCount == 0 || lastUpdatedMs <= 0L || nowMs - lastUpdatedMs !in 0..BuiltInSources.MAX_AGE_MS
+/** True for a list that is empty or was not downloaded for [maxAgeMs]. A clock set back counts. */
+internal fun isListOverdue(
+    lastUpdatedMs: Long,
+    nowMs: Long,
+    serverCount: Int,
+    maxAgeMs: Long = BuiltInSources.MAX_AGE_MS,
+): Boolean =
+    serverCount == 0 || lastUpdatedMs <= 0L || nowMs - lastUpdatedMs !in 0..maxAgeMs
 
 /** The server that took the place of [selected] after a list update, null when none is needed or known. */
 internal fun renumberedServer(selected: String, name: String?, servers: List<SafeServer>): SafeServer? {
