@@ -56,4 +56,21 @@ class SwitchPolicyTest {
         assertFalse(policy.isWanted(home))
         assertTrue(policy.isWanted(again))
     }
+
+    @Test
+    fun anotherServerOfTheSameKindKeepsTheTunnel() {
+        listOf(ConnectionOwner.Home, ConnectionOwner.Explore, ConnectionOwner.Manual).forEach {
+            assertTrue(SwitchPolicy.keepsTunnel(it, xrayUp = true, openVpnUp = false))
+            assertFalse(SwitchPolicy.keepsTunnel(it, xrayUp = false, openVpnUp = true))
+        }
+        assertTrue(SwitchPolicy.keepsTunnel(ConnectionOwner.OpenVpn, xrayUp = false, openVpnUp = true))
+        assertFalse(SwitchPolicy.keepsTunnel(ConnectionOwner.OpenVpn, xrayUp = true, openVpnUp = false))
+        assertFalse(SwitchPolicy.keepsTunnel(ConnectionOwner.WireGuard, xrayUp = true, openVpnUp = true))
+    }
+
+    @Test
+    fun automaticSelectionKeepsOnlyATunnelThatIsUp() {
+        assertTrue(SwitchPolicy.keepsTunnel(ConnectionOwner.None, xrayUp = true, openVpnUp = false))
+        assertFalse(SwitchPolicy.keepsTunnel(ConnectionOwner.None, xrayUp = false, openVpnUp = false))
+    }
 }

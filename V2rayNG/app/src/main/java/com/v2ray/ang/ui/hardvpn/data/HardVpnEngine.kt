@@ -69,7 +69,9 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
             val event = when (key) {
                 AppConfig.MSG_STATE_RUNNING -> EngineEvent.Running
                 AppConfig.MSG_STATE_NOT_RUNNING -> EngineEvent.NotRunning
-                AppConfig.MSG_STATE_START_SUCCESS -> EngineEvent.StartSuccess
+                // After a switch it names the server, which a newer switch may have replaced.
+                AppConfig.MSG_STATE_START_SUCCESS ->
+                    EngineEvent.StartSuccess.takeIf { content.isEmpty() || content == selectedGuid() }
                 AppConfig.MSG_STATE_START_FAILURE -> EngineEvent.StartFailure(content)
                 AppConfig.MSG_STATE_STOP_SUCCESS -> EngineEvent.StopSuccess
                 AppConfig.MSG_STATE_RECONNECTING -> EngineEvent.Reconnecting
@@ -162,6 +164,15 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
      * profile refused the start, so no daemon will ever report about it.
      */
     fun start(): Boolean = LauncherManager.startService(app)
+
+    /**
+     * Moves the running connection to the server [guid] without closing the VPN interface. The
+     * daemon reports it like a start. The result has the same meaning as in [stop], so after
+     * false an ordinary [start] is needed.
+     */
+    suspend fun switchTo(guid: String): Boolean? = awaitDaemonAnswer {
+        MessageHelper.sendMsg2ServiceForResult(app, AppConfig.MSG_SWITCH_SERVER, guid, it)
+    }
 
     /** Last resort for a daemon that no longer answers, see [LauncherManager.forceStopDaemon]. */
     fun forceStop(): Boolean = LauncherManager.forceStopDaemon(app)

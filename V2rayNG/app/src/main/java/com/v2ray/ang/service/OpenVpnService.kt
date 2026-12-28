@@ -33,13 +33,16 @@ import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnLatencyProbe
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSession
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnSessionState
 import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -169,6 +172,11 @@ class OpenVpnService : VpnService() {
         }
     }
 
+    /** A server the user chose while another one was in use. */
+    private class ServerRequest(val id: String) {
+        val connected = CompletableDeferred<Boolean>()
+    }
+
     /**
      * Runs the core for one [session] on its own thread, because the core blocks until the end.
      * When the server dies the core is started again with another one, while the VPN interface
@@ -260,15 +268,42 @@ class OpenVpnService : VpnService() {
             return null
         }
 
-        /** Follows the server for as long as the session lasts and replaces it once it is dead. */
+        private val requests = Channel<ServerRequest>(Channel.CONFLATED) { it.connected.complete(false) }
+
+        /** The newest request wins, also while the core still connects to an earlier one. */
+        suspend fun switchTo(id: String): Boolean {
+            val request = ServerRequest(id)
+            requests.send(request)
+            // The session can end before the request is read.
+            while (scope.isActive) withTimeoutOrNull(STOP_REPEAT_MS) { request.connected.await() }?.let { return it }
+            return false
+        }
+
+        /** Follows the server for as long as the session lasts and serves requests for another one. */
         fun watch() = scope.launch {
             session.state.first { it == OpenVpnSessionState.Connected }
-            val power = getSystemService(PowerManager::class.java)
-            val watch = ServerWatch()
             val connection = OpenVpnFailoverConnection(
                 this@OpenVpnService, session, scope, wayOutsideTunnel(), { connectedAt }, ::changeServer, ::awaitNetwork,
             )
             val failover = ServerFailover(connection, SystemClock::elapsedRealtime)
+            var work = launch { replaceWhenDead(failover) }
+            var served: ServerRequest? = null
+            for (request in requests) {
+                work.cancelAndJoin()
+                served?.connected?.complete(false)
+                served = request
+                work = launch {
+                    val connected = connection.switchTo(request.id)
+                    request.connected.complete(connected)
+                    if (!connected) failover.check()
+                    replaceWhenDead(failover)
+                }
+            }
+        }
+
+        private suspend fun replaceWhenDead(failover: ServerFailover) {
+            val power = getSystemService(PowerManager::class.java)
+            val watch = ServerWatch()
             var interruptedAt: Long? = null
             while (true) {
                 val step = when {
@@ -494,6 +529,9 @@ class OpenVpnService : VpnService() {
         fun stop() {
             running?.stopCore()
         }
+
+        /** False when no session is running or the server did not accept it. */
+        suspend fun switchTo(serverId: String): Boolean = running?.switchTo(serverId) ?: false
 
         fun traffic(): Pair<Long, Long>? = running?.client?.traffic()?.let { it[0] to it[1] }
     }

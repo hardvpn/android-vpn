@@ -255,17 +255,20 @@ object CoreServiceManager {
             else -> {}
         }
 
-        if (!isReload) {
-            // HardVPN: fresh session, so the UI can report real totals and a real duration.
-            resetTrafficTotals()
-            MmkvManager.encodeSettings(
-                AppConfig.CACHE_SESSION_STARTED_AT,
-                System.currentTimeMillis()
-            )
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
-        }
+        if (!isReload) announceSession(service)
         NotificationManager.startSpeedNotification()
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
+    }
+
+    /**
+     * HardVPN: fresh session, so the UI can report real totals and a real duration.
+     *
+     * @param guid the server that was asked for while another one was in use
+     */
+    private fun announceSession(service: Service, guid: String = "") {
+        resetTrafficTotals()
+        MmkvManager.encodeSettings(AppConfig.CACHE_SESSION_STARTED_AT, System.currentTimeMillis())
+        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, guid)
     }
 
     /**
@@ -366,7 +369,7 @@ object CoreServiceManager {
             launchCore(service, tunFd, isReload = true)
 
             // Stopped meanwhile: the stop still waits for the core, but has removed the notification.
-            if (session !== running) NotificationManager.cancelNotification()
+            if (session == null) NotificationManager.cancelNotification()
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
@@ -378,6 +381,41 @@ object CoreServiceManager {
         } finally {
             isReloading = false
         }
+    }
+
+    /**
+     * Moves the running connection to the server the user chose. Stopping the service for that
+     * would close the VPN interface, and Android sends all traffic past the VPN until the next one.
+     *
+     * The newest request wins: each one is a session of its own, so the work of an older request
+     * or of the watcher can no longer choose a server or report anything.
+     *
+     * @return False when no connection is running, so an ordinary start is needed.
+     */
+    private fun switchServer(control: ServiceControl, guid: String): Boolean {
+        val switched = Any()
+        synchronized(sessionLock) {
+            if (session == null) return false
+            session = switched
+        }
+        watchJob?.cancel()
+        isSearching = false
+        val service = control.getService()
+        daemonScope.launch {
+            val started = reloadCore(switched, guid)
+            synchronized(sessionLock) {
+                if (session !== switched) return@launch
+                if (started) {
+                    announceSession(service, guid)
+                    if (currentVpnInterface != null) watchServer(service, switched)
+                    return@launch
+                }
+            }
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: The chosen server could not be started")
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, "")
+            control.stopService()
+        }
+        return true
     }
 
     /**
@@ -724,6 +762,13 @@ object CoreServiceManager {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Stop service")
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
                     serviceControl.stopService()
+                }
+
+                AppConfig.MSG_SWITCH_SERVER -> {
+                    val guid = intent.getStringExtra("content").orEmpty()
+                    if (guid.isNotEmpty() && switchServer(serviceControl, guid) && isOrderedBroadcast) {
+                        resultCode = Activity.RESULT_OK
+                    }
                 }
 
                 AppConfig.MSG_STATE_RESTART -> {

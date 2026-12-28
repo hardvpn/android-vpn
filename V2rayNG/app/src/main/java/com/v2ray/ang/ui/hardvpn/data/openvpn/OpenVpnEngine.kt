@@ -39,6 +39,12 @@ class OpenVpnEngine private constructor(context: Context) : ExclusiveTunnel {
         return state
     }
 
+    /**
+     * Moves the running session to another server and keeps the VPN interface. Suspends until the
+     * server accepted it; after false the session goes on looking for a server that works.
+     */
+    suspend fun switchTo(serverId: String): Boolean = OpenVpnService.switchTo(serverId)
+
     override fun disconnect(): TunnelState {
         val state = controller.disconnect()
         LogUtil.i(AppConfig.TAG, "OpenVPN tunnel state after disconnect: $state")
