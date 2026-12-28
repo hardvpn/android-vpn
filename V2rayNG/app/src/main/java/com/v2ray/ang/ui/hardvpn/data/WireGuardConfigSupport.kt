@@ -28,6 +28,20 @@ object WireGuardConfigSupport {
         "rekeytimeout", "randomtrailers", "disablecookies",
     )
 
+    /**
+     * [text] with the app [packageName] left out of the tunnel, as in every VPN of this app: Android
+     * hands the place over without a pause only between tunnels for the same apps. A configuration
+     * that names its apps stays as the user wrote it.
+     */
+    fun withoutApp(text: String, packageName: String): String {
+        val lines = text.lines()
+        fun String.content() = substringBefore('#').trim()
+        val named = lines.any { it.content().substringBefore('=').trim().lowercase() in setOf("includedapplications", "excludedapplications") }
+        val at = lines.indexOfFirst { it.content().equals("[Interface]", ignoreCase = true) }
+        if (named || at < 0) return text
+        return (lines.take(at + 1) + "ExcludedApplications = $packageName" + lines.drop(at + 1)).joinToString("\n")
+    }
+
     fun summarize(text: String): Summary {
         if (text.isBlank()) return Summary(0, false, "Configuration is empty")
         var inInterface = false

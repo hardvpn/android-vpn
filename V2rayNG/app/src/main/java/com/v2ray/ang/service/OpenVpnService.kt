@@ -283,7 +283,7 @@ class OpenVpnService : VpnService() {
         fun watch() = scope.launch {
             session.state.first { it == OpenVpnSessionState.Connected }
             val connection = OpenVpnFailoverConnection(
-                this@OpenVpnService, session, scope, wayOutsideTunnel(), { connectedAt }, ::changeServer, ::awaitNetwork,
+                this@OpenVpnService, session, wayOutsideTunnel(), { client?.answers(it) ?: 0L }, { connectedAt }, ::changeServer, ::awaitNetwork,
             )
             val failover = ServerFailover(connection, SystemClock::elapsedRealtime)
             var work = launch { replaceWhenDead(failover) }
@@ -429,6 +429,9 @@ class OpenVpnService : VpnService() {
             builder = Builder().setSession(getString(R.string.app_name)).apply {
                 // Otherwise Android treats every connection as metered while the VPN is on.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false)
+                // As in every VPN of this app: Android hands the place over without a pause only
+                // between tunnels for the same apps, and servers are tested while one is up.
+                addDisallowedApplication(BuildConfig.APPLICATION_ID)
             }
             return true
         }

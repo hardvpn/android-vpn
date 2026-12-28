@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -90,7 +91,8 @@ class WireGuardEngine private constructor(context: Context) : ExclusiveTunnel {
      * @throws Exception when the configuration is invalid or the backend refuses to start.
      */
     fun connect(configText: String, isWanted: () -> Boolean): TunnelState {
-        val config = parse(configText)
+        parse(configText)
+        val config = parse(WireGuardConfigSupport.withoutApp(configText, BuildConfig.APPLICATION_ID))
         val state = controller.connect(config, isWanted)
         LogUtil.i(AppConfig.TAG, "AmneziaWG tunnel state after connect: $state")
         return state

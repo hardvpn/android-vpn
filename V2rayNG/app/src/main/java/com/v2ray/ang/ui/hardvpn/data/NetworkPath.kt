@@ -16,12 +16,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 enum class NetworkPath {
     Offline,
 
-    /** Through a VPN, ours or another app's: a test would measure that VPN instead. */
+    /** Through a VPN of another app: a test would measure that VPN instead. */
     Tunnel,
     Direct;
 
     companion object {
-        /** The Xray tunnel leaves this app out, so it is [Direct] while that one is connected. */
+        /** The tunnels of this app leave the app itself out, so it is [Direct] while one is connected. */
         fun current(context: Context): NetworkPath {
             val manager = context.getSystemService(ConnectivityManager::class.java) ?: return Offline
             val capabilities = manager.activeNetwork?.let(manager::getNetworkCapabilities) ?: return Offline

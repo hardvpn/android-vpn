@@ -7,7 +7,7 @@ import com.v2ray.ang.handler.MmkvManager
 /** The way a download takes. A list that is blocked on one way is often reachable on another. */
 data class UpdateRoute(val network: Long, val vpn: Boolean) {
     companion object {
-        /** @param vpnConnected the Xray tunnel leaves this app out, so Android does not report it here */
+        /** @param vpnConnected the Xray tunnel is up. Its local proxy leads this app through the VPN; the other tunnels have none. */
         fun current(context: Context, vpnConnected: Boolean): UpdateRoute? {
             val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
             val network = manager.activeNetwork ?: return null

@@ -4,37 +4,32 @@ import android.content.Context
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
-import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.hardvpn.RecentEntry
 import com.v2ray.ang.ui.hardvpn.RecentKind
 import com.v2ray.ang.ui.hardvpn.addRecent
 import com.v2ray.ang.ui.hardvpn.data.HardVpnRepository
 import com.v2ray.ang.ui.hardvpn.data.ServerFailover
 import com.v2ray.ang.util.LogUtil
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.URL
 
 /**
  * The running OpenVPN session for [ServerFailover]. Works in the service, so it needs no screen.
  *
- * @param scope outlives one question, because a request on the network cannot be interrupted
  * @param way reaches servers outside the running tunnel
+ * @param answerCount answers that came through the server so far; true asks it again
  * @param connectedAt time of the last completed handshake
  * @param start runs the core on a server and returns true once it is connected
  */
 class OpenVpnFailoverConnection(
     context: Context,
     private val session: OpenVpnSession,
-    private val scope: CoroutineScope,
     private val way: OpenVpnLatencyProbe.Way,
+    private val answerCount: (ask: Boolean) -> Long,
     private val connectedAt: () -> Long,
     private val start: suspend (id: String, config: OpenVpnConfig) -> Boolean,
     private val wait: suspend (ms: Long) -> Unit,
@@ -44,30 +39,20 @@ class OpenVpnFailoverConnection(
     private val repository = HardVpnRepository(context.applicationContext as AngApplication)
     private val latencyProbe = OpenVpnLatencyProbe(way = way)
 
-    /** This app uses its own OpenVPN tunnel, so an ordinary request goes through the server. */
+    /** Every VPN of this app leaves the app itself out, so the core asks on its behalf. */
     override suspend fun answers(): Boolean {
         val before = connectedAt()
-        val request = scope.async { listOf(false, true).any { requestThroughTunnel(SettingsManager.getDelayTestUrl(it)) } }
+        val earlier = answerCount(true)
         return withTimeoutOrNull(ANSWER_LIMIT_MS) {
+            var step = 0
             // A new handshake proves the server as well; the core often returns by itself.
-            while (request.isActive && connectedAt() == before) delay(STEP_MS)
-            connectedAt() != before || request.await()
+            while (connectedAt() == before && answerCount(false) == earlier) {
+                delay(STEP_MS)
+                // Repeated, because a single packet may be lost.
+                if (++step % ASK_AGAIN_STEPS == 0) answerCount(true)
+            }
+            true
         } ?: false
-    }
-
-    private fun requestThroughTunnel(url: String): Boolean = try {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = REQUEST_LIMIT_MS
-            connection.readTimeout = REQUEST_LIMIT_MS
-            // A kept connection could belong to the time before the server was lost.
-            connection.setRequestProperty("Connection", "close")
-            connection.responseCode > 0
-        } finally {
-            connection.disconnect()
-        }
-    } catch (_: IOException) {
-        false
     }
 
     override fun currentId(): String = session.serverId
@@ -120,10 +105,10 @@ class OpenVpnFailoverConnection(
 
     private companion object {
         const val ANSWER_LIMIT_MS = 10_000L
-        const val REQUEST_LIMIT_MS = 5_000
         const val TEST_LIMIT_MS = 5_000L
         const val SETTLE_MS = 400L
         const val STEP_MS = 50L
+        const val ASK_AGAIN_STEPS = 20
     }
 }
 

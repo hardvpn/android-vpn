@@ -30,6 +30,9 @@ class SwitchGuard(private val context: Context) {
 
     private var connection: Connection? = null
 
+    var isBlocking = false
+        private set
+
     /** Call before a running tunnel is stopped for another one. */
     suspend fun block() {
         // Bound and not started, because a search may go on after the app left the screen.
@@ -41,11 +44,13 @@ class SwitchGuard(private val context: Context) {
         val blocked = current.service?.let { withContext(Dispatchers.IO) { it.block() } } ?: false
         // The switch was over in the meantime.
         if (connection !== current) current.service?.open()
+        else isBlocking = blocked
         if (!blocked) LogUtil.w(AppConfig.TAG, "Switch without a guard")
     }
 
     /** Call once the switch is over, whatever came of it. */
     fun open() {
+        isBlocking = false
         val ended = connection ?: return
         connection = null
         // Ending the service would do the same, but Android keeps it as long as its VPN is up.

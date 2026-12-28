@@ -21,18 +21,26 @@ class TunnelResponseMonitorTest {
     }
 
     @Test
+    fun unansweredKeepalivesAreNeverReported() {
+        assertEquals(emptyList<Int>(), report(TunnelResponseMonitor(), 0..20 step 2, { 100L }, { 100L + it / 25 * 32 }))
+        var rx = 100L
+        // The new handshake every two minutes is answered.
+        assertEquals(emptyList<Int>(), report(TunnelResponseMonitor(), 0..600 step 2, { if (it % 120 == 0) rx += 92; rx }, { 100L + it / 25 * 32 }))
+    }
+
+    @Test
     fun unansweredTrafficIsReportedOnce() {
         val reports = report(TunnelResponseMonitor(), 0..120 step 2, { 100L }, { 100L + it })
         // First unanswered bytes are seen at 2 s.
-        assertEquals(listOf(32), reports)
+        assertEquals(listOf(22), reports)
     }
 
     @Test
     fun answersResetTheOutage() {
         val monitor = TunnelResponseMonitor()
-        assertEquals(listOf(32), report(monitor, 0..40 step 2, { 100L }, { 100L + it }))
+        assertEquals(listOf(22), report(monitor, 0..40 step 2, { 100L }, { 100L + it }))
         assertFalse(monitor.onSample(200L, 200L, 42_000L))
-        assertEquals(listOf(74), report(monitor, 44..100 step 2, { 200L }, { 200L + it }))
+        assertEquals(listOf(64), report(monitor, 44..100 step 2, { 200L }, { 200L + it }))
     }
 
     @Test

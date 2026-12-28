@@ -92,6 +92,16 @@ public final class OpenVpnClient {
         return handle != 0 ? nativeTraffic(handle) : new long[]{0L, 0L};
     }
 
+    /**
+     * Finds out whether the server forwards traffic, for an app that is outside its own tunnel.
+     *
+     * @param ask sends another small question through the server.
+     * @return how many answers came so far, to all questions of this session.
+     */
+    public synchronized long answers(boolean ask) {
+        return handle != 0 ? nativeAnswers(handle, ask) : 0L;
+    }
+
     /** Must not be called while {@link #run} is still running. */
     public synchronized void close() {
         if (handle != 0) nativeDestroy(handle);
@@ -111,6 +121,8 @@ public final class OpenVpnClient {
     private static native void nativeReconnect(long handle);
 
     private static native long[] nativeTraffic(long handle);
+
+    private static native long nativeAnswers(long handle, boolean ask);
 
     private static native boolean nativeMapAddresses(long handle, String[] pairs);
 

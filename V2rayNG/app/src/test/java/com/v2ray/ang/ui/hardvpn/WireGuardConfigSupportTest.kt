@@ -137,4 +137,13 @@ class WireGuardConfigSupportTest {
         )
     }
 
+
+    @Test
+    fun appIsLeftOutOfTheTunnelUnlessTheConfigurationNamesItsApps() {
+        val lines = WireGuardConfigSupport.withoutApp(plainWireGuard, "a.b").lines()
+        assertEquals("ExcludedApplications = a.b", lines[1])
+        assertEquals(plainWireGuard.lines(), lines - "ExcludedApplications = a.b")
+        val own = plainWireGuard.replace("DNS = 1.1.1.1", "IncludedApplications = c.d")
+        assertEquals(own, WireGuardConfigSupport.withoutApp(own, "a.b"))
+    }
 }

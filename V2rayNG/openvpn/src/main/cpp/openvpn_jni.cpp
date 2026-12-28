@@ -7,7 +7,10 @@
 
 #include <arpa/inet.h>
 
+#include <algorithm>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +21,7 @@
 #include <openvpn/tun/builder/client.hpp>
 
 #include "address_map.hpp"
+#include "dns_question.hpp"
 
 namespace {
 
@@ -48,13 +52,45 @@ std::string to_string(JNIEnv *env, jbyteArray bytes)
     return out;
 }
 
+class MappedTun;
+
+// Lets other threads ask the running tunnel whether its server still forwards traffic.
+struct Question
+{
+    std::mutex lock;
+    // Null while there is no tunnel. Set only on the thread that moves the packets.
+    MappedTun *tun = nullptr;
+    std::atomic<jlong> answers{0};
+};
+
 // The core's own tunnel, with the packets passed through an AddressMap.
 class MappedTun : public TunClient, private TunClientParent
 {
   public:
-    MappedTun(openvpn_io::io_context &io_context, TunClientFactory &factory, TunClientParent &parent, TransportClient *transport, hardvpn::AddressMap &map)
-        : io_context_(io_context), parent_(parent), map_(map), tun_(factory.new_tun_client_obj(io_context, *this, transport))
+    MappedTun(openvpn_io::io_context &io_context, TunClientFactory &factory, TunClientParent &parent, TransportClient *transport, hardvpn::AddressMap &map, Frame::Ptr frame, std::shared_ptr<Question> question)
+        : io_context_(io_context), parent_(parent), map_(map), tun_(factory.new_tun_client_obj(io_context, *this, transport)),
+          frame_(std::move(frame)), question_(std::move(question))
     {
+        const std::lock_guard<std::mutex> guard(question_->lock);
+        question_->tun = this;
+    }
+
+    ~MappedTun() override
+    {
+        withdraw();
+    }
+
+    // From any thread: sends DNS questions through the server, whose answers are counted.
+    static void ask(const std::shared_ptr<Question> &question)
+    {
+        const std::lock_guard<std::mutex> guard(question->lock);
+        if (!question->tun)
+            return;
+        openvpn_io::post(question->tun->io_context_, [question]
+                         {
+            // Only this thread changes it, so it stays valid here without the lock.
+            if (question->tun)
+                question->tun->send_questions(); });
     }
 
     void tun_start(const OptionList &options, TransportClient &transport, CryptoDCSettings &crypto) override
@@ -64,6 +100,7 @@ class MappedTun : public TunClient, private TunClientParent
 
     void stop() override
     {
+        withdraw();
         tun_->stop();
     }
 
@@ -74,6 +111,11 @@ class MappedTun : public TunClient, private TunClientParent
 
     bool tun_send(BufferAllocated &packet) override
     {
+        if (hardvpn::is_dns_answer(packet.c_data(), packet.size()))
+        {
+            question_->answers++;
+            return true;
+        }
         map_.inbound(packet.data(), packet.size());
         return tun_->tun_send(packet);
     }
@@ -116,6 +158,32 @@ class MappedTun : public TunClient, private TunClientParent
     }
 
   private:
+    void withdraw()
+    {
+        const std::lock_guard<std::mutex> guard(question_->lock);
+        if (question_->tun == this)
+            question_->tun = nullptr;
+    }
+
+    // This app is outside its own VPN, so it cannot simply open a connection through the server.
+    void send_questions()
+    {
+        in_addr source{};
+        if (inet_pton(AF_INET, tun_->vpn_ip4().c_str(), &source) != 1)
+            return;
+        // Two public resolvers, as one alone may be blocked where the server is.
+        for (const char *resolver : {"1.1.1.1", "8.8.8.8"})
+        {
+            in_addr target{};
+            inet_pton(AF_INET, resolver, &target);
+            const auto question = hardvpn::dns_question(source.s_addr, target.s_addr);
+            BufferAllocated packet;
+            frame_->prepare(Frame::READ_TUN, packet);
+            packet.write(question.data(), question.size());
+            parent_.tun_recv(packet);
+        }
+    }
+
     void tun_recv(BufferAllocated &packet) override
     {
         map_.outbound(packet.data(), packet.size());
@@ -151,19 +219,21 @@ class MappedTun : public TunClient, private TunClientParent
     TunClientParent &parent_;
     hardvpn::AddressMap &map_;
     TunClient::Ptr tun_;
+    Frame::Ptr frame_;
+    std::shared_ptr<Question> question_;
 };
 
 class MappedTunFactory : public TunClientFactory
 {
   public:
-    MappedTunFactory(TunClientFactory::Ptr factory, hardvpn::AddressMap &map)
-        : factory_(std::move(factory)), map_(map)
+    MappedTunFactory(TunClientFactory::Ptr factory, hardvpn::AddressMap &map, Frame::Ptr frame, std::shared_ptr<Question> question)
+        : factory_(std::move(factory)), map_(map), frame_(std::move(frame)), question_(std::move(question))
     {
     }
 
     TunClient::Ptr new_tun_client_obj(openvpn_io::io_context &io_context, TunClientParent &parent, TransportClient *transport) override
     {
-        return new MappedTun(io_context, *factory_, parent, transport, map_);
+        return new MappedTun(io_context, *factory_, parent, transport, map_, frame_, question_);
     }
 
     bool layer_2_supported() const override
@@ -184,6 +254,8 @@ class MappedTunFactory : public TunClientFactory
   private:
     TunClientFactory::Ptr factory_;
     hardvpn::AddressMap &map_;
+    Frame::Ptr frame_;
+    std::shared_ptr<Question> question_;
 };
 
 class Client : public ClientAPI::OpenVPNClient
@@ -211,7 +283,14 @@ class Client : public ClientAPI::OpenVPNClient
         tun->eer_factory.reset(new EmulateExcludeRouteFactoryImpl(false));
         if (config.tun_persist)
             tun->tun_persist.reset(new TunBuilderClient::TunPersist(true, TunWrapObjRetain::NO_RETAIN, this));
-        return new MappedTunFactory(tun, address_map_);
+        return new MappedTunFactory(tun, address_map_, config.frame, question_);
+    }
+
+    jlong answers(bool ask)
+    {
+        if (ask)
+            MappedTun::ask(question_);
+        return question_->answers;
     }
 
     // Called from tun_builder_establish, so on the thread that also moves the packets.
@@ -366,6 +445,7 @@ class Client : public ClientAPI::OpenVPNClient
 
     jobject callback_;
     hardvpn::AddressMap address_map_;
+    std::shared_ptr<Question> question_ = std::make_shared<Question>();
 };
 
 Client *client(jlong handle)
@@ -448,6 +528,11 @@ jlongArray native_traffic(JNIEnv *env, jclass, jlong handle)
     return out;
 }
 
+jlong native_answers(JNIEnv *, jclass, jlong handle, jboolean ask)
+{
+    return client(handle)->answers(ask);
+}
+
 // Pairs of interface and server side: first the address, then DNS servers. Empty: no mapping.
 jboolean native_map_addresses(JNIEnv *env, jclass, jlong handle, jobjectArray pairs)
 {
@@ -519,6 +604,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)
         {"nativeResume", "(J)V", reinterpret_cast<void *>(native_resume)},
         {"nativeReconnect", "(J)V", reinterpret_cast<void *>(native_reconnect)},
         {"nativeTraffic", "(J)[J", reinterpret_cast<void *>(native_traffic)},
+        {"nativeAnswers", "(JZ)J", reinterpret_cast<void *>(native_answers)},
         {"nativeMapAddresses", "(J[Ljava/lang/String;)Z", reinterpret_cast<void *>(native_map_addresses)},
         {"nativeDestroy", "(J)V", reinterpret_cast<void *>(native_destroy)},
     };

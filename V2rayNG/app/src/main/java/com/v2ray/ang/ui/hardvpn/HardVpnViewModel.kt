@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
@@ -274,6 +275,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     init {
         collectEngineEvents()
         viewModelScope.launch {
+            _uiState.map { state -> state.wireGuard.activeProfileId.takeIf { state.isConnected } }.distinctUntilChanged()
+                .collectLatest { if (it != null) watchWireGuard() }
+        }
+        viewModelScope.launch {
             uiState.map { it.isSwitching || it.isBusy }.distinctUntilChanged().collect { if (!it) switchGuard.open() }
         }
         refreshAll()
@@ -303,7 +308,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun updateRoute(): UpdateRoute? = UpdateRoute.current(app, vpnConnected = _uiState.value.isConnected)
+    private fun updateRoute(): UpdateRoute? = UpdateRoute.current(app, vpnConnected = _uiState.value.let { it.isConnected && !it.tracksInProcessTunnel })
 
     /**
      * Updates day-old lists while the app is open. Another network or a new VPN connection is a
@@ -988,7 +993,15 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         automaticJob = viewModelScope.launch {
             previous?.join()
             _uiState.first { !it.isBusy }
-            val found = (last != null && tryServer(last, verify = true)) || connectToBest(failed = last)
+            var found = (last != null && tryServer(last, verify = true)) || connectToBest(failed = last)
+            // The search gave up a running tunnel. Its user must not end up without a VPN unasked,
+            // so the phone stays blocked until a server answers or the user cancels.
+            var pause = SEARCH_AGAIN_MS
+            while (!found && switchGuard.isBlocking) {
+                delay(pause)
+                pause = (pause * 2).coerceAtMost(MAX_SEARCH_AGAIN_MS)
+                found = connectToBest(failed = null)
+            }
             finishAutomatic(found)
         }
     }
@@ -1007,7 +1020,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         automaticJob = null
         holdRecent = false
         // The message below stands for the whole search, not the failure of its last server.
-        if (!found) clearError()
+        if (!found) {
+            clearError()
+            // A tunnel that stayed up may be a silent one, which is then looked at again.
+            wireGuardResponse = TunnelResponseMonitor()
+        }
         _uiState.value = _uiState.value.let {
             it.copy(autoSearching = false, automatic = found && it.automatic)
         }
@@ -1016,10 +1033,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun connectToBest(failed: HomeServer?): Boolean {
         _uiState.value = _uiState.value.copy(automatic = true, connectTarget = null)
-        // This app's own traffic goes through these two, which would falsify every test.
-        if (_uiState.value.wireGuard.activeProfileId != null) stopWireGuardAndAwait()
-        if (_uiState.value.openVpn.activeServerId != null) stopOpenVpnAndAwait()
-
         val servers = awaitXrayServers().filter { it.guid != failed?.id }
         val now = System.currentTimeMillis()
         val justMeasured = ServerSpread.order(
@@ -1496,9 +1509,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 val totals = withContext(Dispatchers.IO) { wireGuardEngine.statistics() }
                 // Uplink is what the device sends (tx), downlink what it receives (rx).
                 onTrafficSample(totals.tx, totals.rx)
-                if (_uiState.value.isConnected &&
-                    wireGuardResponse.onSample(totals.rx, totals.tx, SystemClock.elapsedRealtime())
-                ) onWireGuardSilent()
             }
             return
         }
@@ -1509,9 +1519,26 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         engine.requestTraffic()
     }
 
+    /** The other engines watch their servers themselves, but this one only has counters. Runs on every screen. */
+    private suspend fun watchWireGuard() {
+        val power = app.getSystemService(PowerManager::class.java)
+        while (true) {
+            delay(WIREGUARD_WATCH_STEP_MS)
+            // Nobody waits for a page then, and the phone should sleep.
+            if (power?.isInteractive == false) continue
+            val totals = withContext(Dispatchers.IO) { wireGuardEngine.statistics() }
+            if (wireGuardResponse.onSample(totals.rx, totals.tx, SystemClock.elapsedRealtime())) onWireGuardSilent()
+        }
+    }
+
     /** Its server is gone, so another one takes over, as in the other sections. */
     private fun onWireGuardSilent() {
         val silent = _uiState.value.wireGuard.activeProfileId ?: return
+        if (NetworkPath.current(app) == NetworkPath.Offline) {
+            // The phone is silent, not the server. Looked at again once there is a network.
+            wireGuardResponse = TunnelResponseMonitor()
+            return
+        }
         wireGuardFailedAt[silent] = SystemClock.elapsedRealtime()
         showBanner(localized(R.string.wg_server_not_responding), isError = true)
         connectAutomatically()
@@ -2784,7 +2811,10 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
         /** WireGuard answers at once or, after a lost packet, only 5 seconds later. */
         private const val AUTO_WIREGUARD_TIMEOUT_MS = 5_000L
+        private const val WIREGUARD_WATCH_STEP_MS = 2_000L
         private const val WIREGUARD_REST_MS = 30L * 60 * 1000
+        private const val SEARCH_AGAIN_MS = 3_000L
+        private const val MAX_SEARCH_AGAIN_MS = 30_000L
         private const val AUTO_VERIFY_TIMEOUT_MS = 3_000L
         private const val QUICK_TEST_STEP_MS = 100L
         private const val OPENVPN_TEST_LIMIT_MS = 3_000L
