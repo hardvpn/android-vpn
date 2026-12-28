@@ -27,12 +27,21 @@ enum class ListSection(val number: Int, val key: String) {
 
 /** One verified list. [items] hold server configurations and must never reach UI state or a log. */
 class SignedServerList(
-    val sequence: Long,
+    val version: Version,
     val items: List<Item>,
     /** Where the lists can be found from now on. */
     val links: Map<ListSection, List<String>>,
 ) {
-    data class Item(val type: String, val name: String, val data: String)
+    /** @property country ISO 3166 code of the address people come out with, when the publisher knows it */
+    data class Item(val type: String, val name: String, val data: String, val country: String? = null)
+
+    /**
+     * The order of two lists. A list with the spare key is newer than every list with the first
+     * one, because the spare key is only used once the first one is no longer to be trusted.
+     */
+    data class Version(val keyId: Int, val sequence: Long) : Comparable<Version> {
+        override fun compareTo(other: Version): Int = compareValuesBy(this, other, Version::keyId, Version::sequence)
+    }
 
     companion object {
         const val TYPE_LINK = "uri"
@@ -45,8 +54,10 @@ class SignedServerList(
  * filtered networks: the encryption hides the servers from both, and the signature keeps anybody
  * else from handing servers to the app. The content key is inside every installed app, so it does
  * not hide the servers from someone who takes the app apart.
+ *
+ * @param publicKeys the signing keys by the key id in the file
  */
-class SignedListReader(private val keyId: Int, contentKey: ByteArray, private val publicKey: PublicKey) {
+class SignedListReader(contentKey: ByteArray, private val publicKeys: Map<Int, PublicKey>) {
 
     private val contentKey = SecretKeySpec(contentKey, "AES")
 
@@ -66,6 +77,8 @@ class SignedListReader(private val keyId: Int, contentKey: ByteArray, private va
         if (file.size <= HEADER_SIZE || !file.copyOf(MAGIC.size).contentEquals(MAGIC)) throw IOException("Not a server list")
         val signatureEnd = HEADER_SIZE + 1 + (file[HEADER_SIZE].toInt() and 0xff)
         if (file.size <= signatureEnd) throw IOException("Server list is cut off")
+        val keyId = file[KEY_ID_AT].toInt()
+        val publicKey = publicKeys[keyId] ?: throw IOException("Server list has an unknown key")
         val valid = Signature.getInstance("SHA256withECDSA").run {
             initVerify(publicKey)
             update(file, 0, HEADER_SIZE)
@@ -73,7 +86,7 @@ class SignedListReader(private val keyId: Int, contentKey: ByteArray, private va
             verify(file, HEADER_SIZE + 1, signatureEnd - HEADER_SIZE - 1)
         }
         if (!valid) throw IOException("Server list has a wrong signature")
-        if (file[KEY_ID_AT].toInt() != keyId || file[SECTION_AT].toInt() != section.number) throw IOException("Another server list")
+        if (file[SECTION_AT].toInt() != section.number) throw IOException("Another server list")
 
         val plain = ByteBuffer.wrap(Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.DECRYPT_MODE, contentKey, GCMParameterSpec(TAG_BITS, file, NONCE_AT, HEADER_SIZE - NONCE_AT))
@@ -85,7 +98,7 @@ class SignedListReader(private val keyId: Int, contentKey: ByteArray, private va
         val json = JsonParser.parseString(unpack(plain.array(), plain.position(), packed)).asJsonObject
         val sequence = ByteBuffer.wrap(file, SEQUENCE_AT, Long.SIZE_BYTES).long
         if (json["section"].asString != section.key || json["seq"].asLong != sequence) throw IOException("Another server list")
-        return SignedServerList(sequence, json["items"].asJsonArray.mapNotNull(::item), links(json["links"]))
+        return SignedServerList(SignedServerList.Version(keyId, sequence), json["items"].asJsonArray.mapNotNull(::item), links(json["links"]))
     }
 
     private fun unpack(bytes: ByteArray, offset: Int, length: Int): String {
@@ -102,12 +115,13 @@ class SignedListReader(private val keyId: Int, contentKey: ByteArray, private va
         return out.toString("UTF-8")
     }
 
-    private fun item(element: JsonElement): SignedServerList.Item? {
+    internal fun item(element: JsonElement): SignedServerList.Item? {
         val item = element as? JsonObject ?: return null
         return SignedServerList.Item(
             type = item["type"]?.asString ?: return null,
             name = item["name"]?.asString.orEmpty(),
             data = item["data"]?.asString ?: return null,
+            country = item["cc"]?.asString?.takeIf { code -> code.length == 2 && code.all { it in 'A'..'Z' } },
         )
     }
 
@@ -126,16 +140,21 @@ class SignedListReader(private val keyId: Int, contentKey: ByteArray, private va
         private const val NONCE_AT = 14
         private const val HEADER_SIZE = 26
         private const val TAG_BITS = 128
+        private const val SPARE_KEY_ID = 2
         private const val MAX_UNPACKED_BYTES = 8 * 1024 * 1024
 
-        /** @param keys what the build writes: key id, content key and public key, separated by spaces */
+        /**
+         * @param keys what the build writes, separated by spaces: key id, content key, public key and,
+         *   when the publisher has one, the spare public key
+         */
         fun fromBuild(keys: String): SignedListReader? {
-            val (keyId, contentKey, publicKey) = keys.split(' ').takeIf { it.size == 3 } ?: return null
-            return SignedListReader(
-                keyId.toInt(),
-                Base64.decode(contentKey),
-                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.decode(publicKey))),
-            )
+            val parts = keys.split(' ').takeIf { it.size in 3..4 } ?: return null
+            val publicKeys = mutableMapOf(parts[0].toInt() to publicKey(parts[2]))
+            parts.getOrNull(3)?.let { publicKeys[SPARE_KEY_ID] = publicKey(it) }
+            return SignedListReader(Base64.decode(parts[1]), publicKeys)
         }
+
+        private fun publicKey(encoded: String): PublicKey =
+            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.decode(encoded)))
     }
 }

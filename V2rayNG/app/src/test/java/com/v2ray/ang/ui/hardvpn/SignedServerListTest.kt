@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.hardvpn
 
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.v2ray.ang.ui.hardvpn.data.ListSection
 import com.v2ray.ang.ui.hardvpn.data.SignedListReader
@@ -21,9 +22,12 @@ class SignedServerListTest {
     private val example = JsonParser.parseString(
         checkNotNull(javaClass.getResource("/signed_server_lists.json")).readText(),
     ).asJsonObject
-    private val reader = checkNotNull(
-        SignedListReader.fromBuild(listOf("key_id", "content_key", "public_key").joinToString(" ") { example[it].asString }),
-    )
+    private val reader = reader("key_id", "content_key", "public_key", "spare_public_key")
+
+    private fun reader(vararg keys: String) =
+        checkNotNull(SignedListReader.fromBuild(keys.joinToString(" ") { example[it].asString }))
+
+    private fun version(name: String) = reader.read(ListSection.Home, file(name)).version
 
     private fun file(name: String) = example["files"].asJsonObject[name].asString
 
@@ -36,7 +40,7 @@ class SignedServerListTest {
     @Test
     fun readsTheListOfEverySection() {
         val home = reader.read(ListSection.Home, file("home") + "\n")
-        assertEquals(example["expected_seq"].asLong, home.sequence)
+        assertEquals(SignedServerList.Version(1, example["expected_seq"].asLong), home.version)
         assertTrue(home.items.isNotEmpty())
         assertTrue(home.items.any { it.type == SignedServerList.TYPE_LINK && "://" in it.data })
         assertTrue(home.links.values.flatten().all { it.startsWith("https://") })
@@ -47,8 +51,8 @@ class SignedServerListTest {
     @Test
     fun refusesWhatThePublisherDidNotSign() {
         assertThrows(IOException::class.java) { reader.read(ListSection.Home, file("home_foreign_signature")) }
-        // Section, sequence, nonce, signature and content.
-        listOf(5, 13, 20, 40, -1).forEach { at ->
+        // Key id, section, sequence, nonce, signature and content.
+        listOf(4, 5, 13, 20, 40, -1).forEach { at ->
             assertThrows(IOException::class.java, { reader.read(ListSection.Home, changed("home", at)) }, "$at")
         }
     }
@@ -68,18 +72,52 @@ class SignedServerListTest {
 
     @Test
     fun anOlderCopyNeverReplacesTheSavedList() {
-        val older = reader.read(ListSection.Home, file("home_older")).sequence
-        val current = reader.read(ListSection.Home, file("home")).sequence
-        assertEquals(SignedLists.Age.Older, SignedLists.age(older, known = current))
-        assertEquals(SignedLists.Age.Same, SignedLists.age(current, known = current))
-        assertEquals(SignedLists.Age.Newer, SignedLists.age(current, known = older))
+        val older = version("home_older")
+        val current = version("home")
+        assertEquals(SignedLists.Age.Older, SignedLists.age(older, known = current, newestKeyId = 1))
+        assertEquals(SignedLists.Age.Same, SignedLists.age(current, known = current, newestKeyId = 1))
+        assertEquals(SignedLists.Age.Newer, SignedLists.age(current, known = older, newestKeyId = 1))
+    }
+
+    @Test
+    fun theSpareKeyEndsTheFirstOneInEverySection() {
+        val first = version("home")
+        val spare = version("home_spare_key")
+        assertEquals(2, spare.keyId)
+        assertTrue(spare.sequence < first.sequence)
+        assertEquals(SignedLists.Age.Newer, SignedLists.age(spare, known = first, newestKeyId = 1))
+        assertEquals(SignedLists.Age.Older, SignedLists.age(first, known = spare, newestKeyId = 2))
+        // A section that never had a list with the spare key.
+        val nothing = SignedServerList.Version(0, 0)
+        assertEquals(SignedLists.Age.Older, SignedLists.age(first, known = nothing, newestKeyId = 2))
+        assertEquals(SignedLists.Age.Newer, SignedLists.age(first, known = nothing, newestKeyId = 0))
+    }
+
+    @Test
+    fun aBuildWithoutSpareKeyAcceptsTheFirstOneOnly() {
+        val single = reader("key_id", "content_key", "public_key")
+        assertEquals(version("home"), single.read(ListSection.Home, file("home")).version)
+        assertThrows(IOException::class.java) { single.read(ListSection.Home, file("home_spare_key")) }
+    }
+
+    @Test
+    fun theCountryOfThePublisherWinsOverTheName() {
+        val data = "client\ndev tun\nremote 203.0.113.5 443 tcp\n<ca>\nCERTDATA\n</ca>\n"
+        fun country(code: Any?): String? {
+            val json = mapOf("type" to "ovpn", "name" to "Germany 37", "cc" to code, "data" to data).filterValues { it != null }
+            val item = checkNotNull(reader.item(Gson().toJsonTree(json)))
+            val list = SignedServerList(SignedServerList.Version(1, 1), listOf(item), emptyMap())
+            return OpenVpnFeedParser.parse(list).servers.single().countryCode
+        }
+        assertEquals("FR", country("FR"))
+        listOf(null, "", "fr", "FRA").forEach { assertEquals("DE", country(it), "$it") }
     }
 
     @Test
     fun anEmptyOpenVpnListIsIntendedAndUnknownKindsAreSkipped() {
-        assertEquals(0, OpenVpnFeedParser.parse(SignedServerList(1, emptyList(), emptyMap())).rejected)
+        assertEquals(0, OpenVpnFeedParser.parse(SignedServerList(SignedServerList.Version(1, 1), emptyList(), emptyMap())).rejected)
         val feed = OpenVpnFeedParser.parse(
-            SignedServerList(1, listOf(SignedServerList.Item("later", "x", "y"), SignedServerList.Item("ovpn", "x", "broken")), emptyMap()),
+            SignedServerList(SignedServerList.Version(1, 1), listOf(SignedServerList.Item("later", "x", "y"), SignedServerList.Item("ovpn", "x", "broken")), emptyMap()),
         )
         assertEquals(0, feed.servers.size)
         assertEquals(1, feed.rejected)

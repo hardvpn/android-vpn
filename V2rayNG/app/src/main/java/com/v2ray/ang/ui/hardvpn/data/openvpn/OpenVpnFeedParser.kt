@@ -55,7 +55,7 @@ object OpenVpnFeedParser {
         val profiles = list.items.filter { it.type == SignedServerList.TYPE_OPENVPN }
         val servers = profiles.mapNotNull { item ->
             (OpenVpnConfigSanitizer.sanitize(item.data) as? OpenVpnSanitizeResult.Accepted)
-                ?.let { toServer(it.config, item.name, detectCountryCode(item.name)) }
+                ?.let { toServer(it.config, item.name, item.country ?: detectCountryCode(item.name)) }
         }
         return OpenVpnFeed(servers.distinctBy { it.id }.take(MAX_SERVERS), rejected = profiles.size - servers.size, complete = true)
     }

@@ -46,7 +46,9 @@ val signedSources: String = (signedLists?.get("links") as? Map<*, *>).orEmpty().
         require(links.all { it.startsWith("https://") }) { "hardvpn-app-config.json: links must use https://" }
         "\n$section.signed\t$name\t${links.joinToString(" ")}"
     }
-val listKeys: String = signedLists?.let { "${it["key_id"]} ${it["content_key"]} ${it["public_key"]}" }.orEmpty()
+val listKeys: String = signedLists?.let { config ->
+    listOfNotNull(config["key_id"], config["content_key"], config["public_key"], config["spare_public_key"]).joinToString(" ")
+}.orEmpty()
 
 fun javaString(value: String): String = value.toCharArray().joinToString("", "\"", "\"") { c ->
     when (c) {

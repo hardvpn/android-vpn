@@ -49,6 +49,10 @@ import java.util.UUID
  */
 class HardVpnRepository(private val app: AngApplication) {
 
+    /** The last text read by [countries] and what it says; asked for every server of a list. */
+    @Volatile
+    private var knownCountries: Pair<String, Map<String, String>> = "" to emptyMap()
+
     /** Resolved per call, so a language change in the app applies without a restart. */
     private fun localized(@StringRes id: Int, vararg args: Any): String =
         AppLocaleManager.localizedContext(app).getString(id, *args)
@@ -56,6 +60,7 @@ class HardVpnRepository(private val app: AngApplication) {
     companion object {
         /** Bucket id for configurations the user imported by hand. */
         const val MANUAL_BUCKET = "hardvpn_manual"
+        private const val KEY_COUNTRIES = "hardvpn_countries_"
 
         private const val PREFIX = "hardvpn_"
         private const val SELECTED_HOME = "hardvpn_selected_home"
@@ -201,7 +206,7 @@ class HardVpnRepository(private val app: AngApplication) {
             lacksRequiredEncryption(profile.configType, profile.security, profile.method, profile.server)
         ) return null
         val remark = sanitizeName(profile.remarks)
-        val countryCode = detectCountryCode(remark)
+        val countryCode = countries(sourceId)[profile.remarks] ?: detectCountryCode(remark)
         val location = countryDisplayName(countryCode).orEmpty()
         val ping = MmkvManager.decodeServerAffiliationInfo(guid)
             ?.testDelayMillis
@@ -217,6 +222,14 @@ class HardVpnRepository(private val app: AngApplication) {
             sourceName = sourceName,
             official = domain == ConfigDomain.Home && isBuiltIn(sourceId),
         )
+    }
+
+    /** Countries the publisher's list gave for its servers, by their names. */
+    private fun countries(sourceId: String): Map<String, String> {
+        val text = MmkvManager.decodeSettingsString(KEY_COUNTRIES + sourceId).orEmpty()
+        val (known, parsed) = knownCountries
+        if (known == text) return parsed
+        return text.lines().filter { it.length > 2 }.associate { it.drop(2) to it.take(2) }.also { knownCountries = text to it }
     }
 
     /**
@@ -524,7 +537,12 @@ class HardVpnRepository(private val app: AngApplication) {
         ) { list ->
             val links = list.items.filter { it.type == SignedServerList.TYPE_LINK }
             if (links.isEmpty()) MmkvManager.removeServerViaSubid(sourceId)
-            links.isEmpty() || replaceWith(links.joinToString("\n") { it.data.trim() })
+            val stored = links.isEmpty() || replaceWith(links.joinToString("\n") { it.data.trim() })
+            if (stored) {
+                val countries = links.filter { it.country != null }.joinToString("\n") { it.country + it.name }
+                MmkvManager.encodeSettings(KEY_COUNTRIES + sourceId, countries)
+            }
+            stored
         }
         if (!updated || result.successCount > 0) return result
         // Nothing new, or no servers at the moment: the list is up to date in both cases.
