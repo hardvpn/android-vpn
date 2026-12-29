@@ -145,8 +145,9 @@ class HardVpnRepository(private val app: AngApplication) {
         val sources = loadSources(domain)
         val servers = ArrayList<SafeServer>(sources.sumOf { it.serverCount }.coerceAtLeast(0))
         sources.forEach { source ->
+            val countries = countries(source.id)
             MmkvManager.decodeServerList(source.id).forEach { guid ->
-                toSafeServer(guid, domain, source.id, source.name)?.let { servers.add(it) }
+                toSafeServer(guid, domain, source.id, source.name, countries)?.let { servers.add(it) }
             }
         }
         followSelection(domain, servers)
@@ -197,6 +198,7 @@ class HardVpnRepository(private val app: AngApplication) {
         domain: ConfigDomain,
         sourceId: String,
         sourceName: String,
+        countries: Map<String, String> = countries(sourceId),
     ): SafeServer? {
         val profile = MmkvManager.decodeServerConfig(guid) ?: return null
         // Public lists hold many of these. A user's own server stays visible in Home, where
@@ -205,7 +207,7 @@ class HardVpnRepository(private val app: AngApplication) {
             lacksRequiredEncryption(profile.configType, profile.security, profile.method, profile.server)
         ) return null
         val remark = sanitizeName(profile.remarks)
-        val countryCode = countries(sourceId)[guid] ?: detectCountryCode(remark)
+        val countryCode = countries[guid] ?: detectCountryCode(remark)
         val location = countryDisplayName(countryCode).orEmpty()
         val ping = MmkvManager.decodeServerAffiliationInfo(guid)
             ?.testDelayMillis

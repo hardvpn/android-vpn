@@ -2,6 +2,9 @@
 <resources>
     <!-- The mark after the company name keeps its last dot on the right side of the name. -->
     <string name="hv_about_publisher">ناشر: KAZEMIOM ENTERPRISES INC.\u200E</string>
+    <string name="hv_about_block">قطع اینترنت بدون VPN</string>
+    <string name="hv_about_block_detail">در تنظیمات اندروید، برای HardVPN گزینه‌های «VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» را روشن کنید.</string>
+    <string name="hv_about_no_vpn_settings">این دستگاه تنظیمات VPN ندارد.</string>
     <string name="hv_about_website">وب‌سایت</string>
     <string name="hv_about_modified">HardVPN نسخهٔ تغییریافتهٔ v2rayNG است و از نوامبر ۲۰۲۶ تغییر کرده است.</string>
     <string name="hv_about_gpl">این برنامه نرم‌افزار آزاد با مجوز GNU GPL نسخهٔ ۳ است. طبق این مجوز می‌توانید از آن استفاده کنید، کدش را ببینید، آن را به دیگران بدهید و تغییرش دهید. برنامه هیچ ضمانتی ندارد.</string>

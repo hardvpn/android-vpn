@@ -48,6 +48,7 @@ private const val PAGE_LICENSES = "licenses"
 fun AboutNavigation(
     state: AboutUiState,
     onOpenLicense: (LicenseEntry) -> Unit,
+    onOpenVpnSettings: () -> Unit,
     onOpenWebsite: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenSource: () -> Unit,
@@ -72,6 +73,7 @@ fun AboutNavigation(
             version = state.version,
             onBack = back,
             onLicenses = { page = PAGE_LICENSES },
+            onVpnSettings = onOpenVpnSettings,
             onWebsite = onOpenWebsite,
             onPrivacy = onOpenPrivacy,
             onSource = onOpenSource,
@@ -104,6 +106,7 @@ private fun AboutScreen(
     version: String,
     onBack: () -> Unit,
     onLicenses: () -> Unit,
+    onVpnSettings: () -> Unit,
     onWebsite: () -> Unit,
     onPrivacy: () -> Unit,
     onSource: () -> Unit,
@@ -169,6 +172,13 @@ private fun AboutScreen(
                         style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
                     )
                 }
+            }
+            HardVpnCard(modifier = Modifier.fillMaxWidth()) {
+                AboutRow(
+                    title = stringResource(R.string.hv_about_block),
+                    onClick = onVpnSettings,
+                    detail = stringResource(R.string.hv_about_block_detail),
+                )
             }
             HardVpnCard(modifier = Modifier.fillMaxWidth()) {
                 Column {
