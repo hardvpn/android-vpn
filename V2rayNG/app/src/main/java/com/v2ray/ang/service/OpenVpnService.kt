@@ -382,7 +382,7 @@ class OpenVpnService : VpnService() {
             if (!stopping.compareAndSet(false, true)) return
             scope.cancel()
             // Tells a stop by this app from an end by the core, which looks the same in its events.
-            if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "OpenVPN: stop requested")
+            if (BuildConfig.TEST_LOG) LogUtil.w(AppConfig.TAG, "OpenVPN: stop requested")
             thread(name = "OpenVPN-stop") {
                 while (thread?.isAlive == true) {
                     client?.stop()
@@ -416,7 +416,7 @@ class OpenVpnService : VpnService() {
 
         override fun onEvent(name: String, fatal: Boolean) {
             // Release builds keep warnings only, and a test build must show where a server fails.
-            if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "OpenVPN event: $name")
+            if (BuildConfig.TEST_LOG) LogUtil.w(AppConfig.TAG, "OpenVPN event: $name")
             else LogUtil.i(AppConfig.TAG, "OpenVPN event: $name")
             if (name == "CONNECTED") connectedAt = SystemClock.elapsedRealtime()
             session.onCoreEvent(name, fatal)

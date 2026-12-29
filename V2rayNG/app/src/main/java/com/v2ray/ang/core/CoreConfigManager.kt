@@ -445,7 +445,7 @@ object CoreConfigManager {
      * the system log. Published builds therefore keep it silent.
      */
     private fun coreLogLevel(): String =
-        if (BuildConfig.DEBUG || BuildConfig.TEST_SERVERS) {
+        if (BuildConfig.DEBUG || BuildConfig.TEST_LOG) {
             MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
         } else {
             "none"

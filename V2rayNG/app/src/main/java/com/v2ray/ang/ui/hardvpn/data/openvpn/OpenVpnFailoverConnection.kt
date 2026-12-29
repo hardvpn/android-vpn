@@ -99,7 +99,7 @@ class OpenVpnFailoverConnection(
     override suspend fun pause(ms: Long) = wait(ms)
 
     private fun log(message: String) {
-        if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "Failover OpenVPN: $message")
+        if (BuildConfig.TEST_LOG) LogUtil.w(AppConfig.TAG, "Failover OpenVPN: $message")
         else LogUtil.i(AppConfig.TAG, "Failover OpenVPN: $message")
     }
 

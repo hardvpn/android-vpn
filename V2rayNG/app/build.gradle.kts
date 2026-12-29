@@ -130,13 +130,13 @@ android {
             dimension = "distribution"
             applicationIdSuffix = ".direct"
             buildConfigField("String", "DISTRIBUTION", "\"Direct\"")
-            buildConfigField("boolean", "TEST_SERVERS", project.hasProperty("testServers").toString())
+            buildConfigField("boolean", "TEST_LOG", project.hasProperty("testLog").toString())
         }
         create("playstore") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"Play Store\"")
             // Never configurable here: this flavor is the one that is published.
-            buildConfigField("boolean", "TEST_SERVERS", "false")
+            buildConfigField("boolean", "TEST_LOG", "false")
         }
     }
 
@@ -144,12 +144,6 @@ android {
         getByName("main") {
             jniLibs.srcDirs("libs")
             assets.srcDir(starterLists)
-        }
-        // A copy of the public test list, for networks that block its site. Like TEST_SERVERS, it
-        // never reaches a Play Store release.
-        getByName("debug") { assets.srcDir("src/testServers/assets") }
-        if (project.hasProperty("testServers")) {
-            getByName("direct") { assets.srcDir("src/testServers/assets") }
         }
     }
 

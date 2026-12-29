@@ -18,8 +18,6 @@ import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /** A subscription shipped with the app. [id] is persisted, so it must never be reused. */
 data class OpenVpnSource(
@@ -27,8 +25,6 @@ data class OpenVpnSource(
     val name: String,
     /** Addresses of the same list, tried in order until one answers. */
     val urls: List<String>,
-    /** Copy of the list inside the APK, for a first start on a network that blocks [urls]. */
-    val starterAsset: String? = null,
     /** Set for a list in the publisher's encrypted format. */
     val signed: Boolean = false,
 )
@@ -116,7 +112,6 @@ class OpenVpnRepository(
     }
 
     private val assets = context.applicationContext.assets
-    private val starterLists = ConcurrentHashMap<String, List<OpenVpnServer>>()
 
     suspend fun servers(): List<OpenVpnServerUi> = withContext(Dispatchers.IO) {
         sources.filter { it.signed }.forEach { source ->
@@ -244,21 +239,8 @@ class OpenVpnRepository(
         }
 
     private fun load(source: OpenVpnSource): List<OpenVpnServer> {
-        val json = store.load(source.id) ?: return starterList(source)
+        val json = store.load(source.id) ?: return emptyList()
         return JsonUtil.fromJsonSafe(json, Array<OpenVpnServer>::class.java)?.toList().orEmpty()
-    }
-
-    /** Shown until the first download succeeds; it does not count as an update. */
-    private fun starterList(source: OpenVpnSource): List<OpenVpnServer> {
-        val asset = source.starterAsset ?: return emptyList()
-        starterLists[source.id]?.let { return it }
-        return try {
-            val text = assets.open(asset).bufferedReader().use { it.readText() }
-            OpenVpnFeedParser.parse(text).servers.also { starterLists[source.id] = it }
-        } catch (e: IOException) {
-            LogUtil.e(AppConfig.TAG, "OpenVPN starter list: read failed, source=${source.id}", e)
-            emptyList()
-        }
     }
 
     private companion object {

@@ -1170,7 +1170,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
 
     /** Release builds keep warnings only, and a test build must show which attempt failed. */
     private fun logAutomatic(message: String) {
-        if (BuildConfig.TEST_SERVERS) LogUtil.w(AppConfig.TAG, "Automatic server: $message")
+        if (BuildConfig.TEST_LOG) LogUtil.w(AppConfig.TAG, "Automatic server: $message")
         else LogUtil.i(AppConfig.TAG, "Automatic server: $message")
     }
 

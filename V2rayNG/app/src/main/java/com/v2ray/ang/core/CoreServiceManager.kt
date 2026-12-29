@@ -493,7 +493,7 @@ object CoreServiceManager {
                 }
             }
             // Release builds keep warnings only, and a test build must show how long a server took.
-            if (BuildConfig.TEST_SERVERS) {
+            if (BuildConfig.TEST_LOG) {
                 LogUtil.w(AppConfig.TAG, "Failover: answered=$answered after ${SystemClock.elapsedRealtime() - startedAt} ms")
             }
             answered
