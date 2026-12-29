@@ -73,7 +73,7 @@ class ServerFailoverTest {
 
     @Test
     fun `a server that is always slow is soon asked without testing others`() = runBlocking {
-        val connection = Fake(ownAnswerMs = 1_400, delays = mutableMapOf("b" to 50L))
+        val connection = Fake(ownAnswerMs = 1_400, delays = ('b'..'z').associateTo(mutableMapOf()) { it.toString() to 50L })
         val failover = ServerFailover(connection, { System.nanoTime() / 1_000_000L })
         failover.check()
         assertEquals(1, connection.tests)

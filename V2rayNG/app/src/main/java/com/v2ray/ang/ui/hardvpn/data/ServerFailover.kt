@@ -96,6 +96,7 @@ class ServerFailover(
         val current = connection.currentId()
         val others = order(connection.servers().filter { it.id != current })
         var skipped = 0
+        var ownDelay: Long? = null
         for (limit in GROUPS) {
             val group = others.drop(skipped).take(limit)
             if (group.isEmpty() && skipped > 0) break
@@ -105,6 +106,7 @@ class ServerFailover(
             val test = async { connection.test((listOfNotNull(current.takeIf { skipped == group.size }) + group.map { it.id })) }
             // An answer through the tunnel ends the question at any time.
             val delays = firstOf(own, test) ?: return Result.StillWorking
+            ownDelay = delays[current] ?: ownDelay
             val best = delays.values.filter { it > 0L }.minOrNull() ?: continue
             // The internet works, so these are at fault; the next question starts with the others.
             delays.filter { (id, delay) -> delay < 0L && id != current }.keys.forEach { lostAt[it] = now() }
@@ -112,14 +114,14 @@ class ServerFailover(
             // The test ends soon after the first answer. After a gap in the phone's own internet that
             // may be another server, so the one in use gets a test of its own before it is given up.
             val again = async {
-                if (current == null || delays.containsKey(current) || wasLost(current)) null
+                if (current == null || ownDelay != null || wasLost(current)) null
                 else connection.test(listOf(current))[current]
             }
             if (own.within(patience)) {
                 again.cancel()
                 return Result.StillWorking
             }
-            val currentDelay = current?.let { delays[it] } ?: withTimeoutOrNull(OWN_TEST_MS) { again.await() } ?: 0L
+            val currentDelay = ownDelay ?: withTimeoutOrNull(OWN_TEST_MS) { again.await() } ?: 0L
             again.cancel()
             // The answer may have come during that test.
             if (own.within(0L)) return Result.StillWorking
