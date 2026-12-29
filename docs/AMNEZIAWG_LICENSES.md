@@ -15,10 +15,11 @@ own licensing and is **not** used here).
 
 ## What HardVPN changes relative to upstream
 
-- No AmneziaWG/AmneziaWG-Go source file is modified. Integration is a thin
-  wrapper (`WireGuardEngine`) plus UI, storage (AES/GCM encryption under an
-  Android Keystore key) and build wiring (submodule pin, AAR build step,
-  packaging guard). Modifications to the build are documented in
+- AmneziaWG-Go is not modified. `amneziawg-shared-interface.patch` changes the Android library
+  (`GoBackend.java`, `api-android.go`, `jni.c`) so that a tunnel can use the VPN interface that is
+  open already. The rest is a thin wrapper (`WireGuardEngine`) plus UI, storage
+  (AES/GCM encryption under an Android Keystore key) and build wiring (submodule
+  pin, AAR build step, packaging guard). Modifications to the build are documented in
   `docs/HARDVPN_BUILD.md`.
 - Because GPL-2.0 components (wg tools) are present in the tunnel AAR,
   distributing the APK must keep the corresponding-source availability (the

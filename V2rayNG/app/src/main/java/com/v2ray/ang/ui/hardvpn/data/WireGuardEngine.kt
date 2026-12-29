@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.service.SwitchGuardService
+import com.v2ray.ang.service.TunnelInterface
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -63,13 +65,21 @@ class WireGuardEngine private constructor(context: Context) : ExclusiveTunnel {
                 Tunnel.State.UP -> TunnelState.UP
                 else -> TunnelState.DOWN
             }
+            if (mapped == TunnelState.DOWN) SwitchGuardService.release()
             _stateChanges.tryEmit(mapped)
         }
     }
 
     private val controller = WireGuardTunnelController(
         tunnel = tunnel,
-        createBackend = { GoBackend(appContext) },
+        createBackend = {
+            GoBackend.setSharedInterfaces { config ->
+                WireGuardConfigSupport.mappingFor(config, BuildConfig.APPLICATION_ID, TunnelInterface.settings())?.let { mapping ->
+                    SwitchGuardService.take()?.let { GoBackend.SharedInterface(it, mapping) }
+                }
+            }
+            GoBackend(appContext)
+        },
         awaitEndpoints = EndpointResolver<Config> { config ->
             config.peers.all { peer -> peer.endpoint.map { it.resolved.isPresent }.orElse(true) }
         }::await,
@@ -93,7 +103,13 @@ class WireGuardEngine private constructor(context: Context) : ExclusiveTunnel {
     fun connect(configText: String, isWanted: () -> Boolean): TunnelState {
         parse(configText)
         val config = parse(WireGuardConfigSupport.withoutApp(configText, BuildConfig.APPLICATION_ID))
-        val state = controller.connect(config, isWanted)
+        val state = try {
+            controller.connect(config, isWanted)
+        } catch (e: Exception) {
+            // The backend reports only tunnels that were up.
+            SwitchGuardService.release()
+            throw e
+        }
         LogUtil.i(AppConfig.TAG, "AmneziaWG tunnel state after connect: $state")
         return state
     }

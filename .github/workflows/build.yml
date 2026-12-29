@@ -104,6 +104,7 @@ jobs:
           --install "platforms;android-36" "ndk;26.1.10909125"
         pushd ${{ github.workspace }}/amneziawg-android
         chmod 755 gradlew
+        git apply ../amneziawg-shared-interface.patch
         set +e
         ./gradlew :tunnel:assembleRelease --stacktrace > awg-ci-build.log 2>&1
         code=$?

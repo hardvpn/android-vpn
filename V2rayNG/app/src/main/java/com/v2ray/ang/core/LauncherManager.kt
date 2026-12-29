@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
@@ -15,6 +16,8 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.CoreVpnService
+import com.v2ray.ang.service.SwitchGuardService
+import com.v2ray.ang.service.TunnelInterface
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 
@@ -121,6 +124,9 @@ object LauncherManager {
 
         LogUtil.i(AppConfig.TAG, "LauncherManager: Starting VPN service")
         val intent = Intent(context.applicationContext, CoreVpnService::class.java)
+        SwitchGuardService.handOver()?.let { binder ->
+            intent.putExtras(Bundle().apply { putBinder(TunnelInterface.EXTRA_BINDER, binder) })
+        }
 
         try {
             ContextCompat.startForegroundService(context, intent)

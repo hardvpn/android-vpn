@@ -133,6 +133,7 @@ The WireGuard tab runs the genuine AmneziaWG engine, not a reimplementation:
 
   ```bash
   cd amneziawg-android
+  git apply ../amneziawg-shared-interface.patch
   ./gradlew :tunnel:assembleRelease
   cp tunnel/build/outputs/aar/tunnel-release.aar ../V2rayNG/app/libs/amneziawg-tunnel.aar
   ```

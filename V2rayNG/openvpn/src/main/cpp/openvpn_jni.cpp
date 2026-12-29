@@ -472,6 +472,9 @@ jboolean native_run(JNIEnv *env, jclass, jlong handle, jbyteArray profile, jbyte
         config.tlsVersionMinOverride = "tls_1_2";
         // Public servers still offer AES-CBC only. Broken ciphers (BF, DES) stay disabled.
         config.enableNonPreferredDCAlgorithms = true;
+        // Some of them also push compression. The core unpacks it and never compresses itself,
+        // which would let the size of a packet tell something about its contents.
+        config.compressionMode = "asym";
 
         ClientAPI::EvalConfig eval = client(handle)->eval_config(config);
         if (!eval.error && eval.externalPki)

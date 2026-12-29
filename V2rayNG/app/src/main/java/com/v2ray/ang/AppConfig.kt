@@ -161,6 +161,8 @@ object AppConfig {
     const val MSG_SERVER_REPLACED = 34
     /** Moves the running connection to the server whose GUID is the content. */
     const val MSG_SWITCH_SERVER = 35
+    /** HardVPN: Android uses another VPN interface now than the one the app process holds. */
+    const val MSG_INTERFACE_REPLACED = 36
     const val MSG_STATE_STOP = 4
     const val MSG_STATE_STOP_SUCCESS = 41
     const val MSG_STATE_RESTART = 5

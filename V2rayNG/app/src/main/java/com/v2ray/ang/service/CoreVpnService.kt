@@ -4,26 +4,21 @@ import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Network
-import android.net.ProxyInfo
 import android.net.VpnService
-import android.os.Build
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
+import android.os.SystemClock
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.AppConfig.LOOPBACK
-import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.handler.AppLocaleManager
-import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 import java.lang.ref.SoftReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -45,6 +40,19 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun onRevoke() {
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: Permission revoked")
         stopAllService()
+        // The interface may have been handed over to an engine of the app process.
+        reportReplaced()
+    }
+
+    /** With the time, because the message can arrive after the app process borrowed this interface. */
+    private fun reportReplaced() =
+        MessageHelper.sendMsg2UI(this, AppConfig.MSG_INTERFACE_REPLACED, SystemClock.elapsedRealtime().toString())
+
+    override fun onBind(intent: Intent?): IBinder? =
+        if (intent?.action == TunnelInterface.ACTION_BIND) handOver else super.onBind(intent)
+
+    private val handOver = TunnelInterface.HandOver {
+        if (isRunning && ::mInterface.isInitialized && TunnelInterface.isShareable()) mInterface.dup() else null
     }
 
 //    override fun onLowMemory() {
@@ -87,7 +95,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             return START_NOT_STICKY
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
-        if (!setupVpnService()) {
+        if (!setupVpnService(intent?.extras?.getBinder(TunnelInterface.EXTRA_BINDER))) {
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)
             stopSelf()
@@ -134,7 +142,7 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Sets up the VPN service.
      * Prepares the VPN and configures it if preparation is successful.
      */
-    private fun setupVpnService(): Boolean {
+    private fun setupVpnService(lender: IBinder?): Boolean {
         val prepare = prepare(this)
         if (prepare != null) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Permission not granted")
@@ -143,7 +151,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             return false
         }
 
-        if (configureVpnService() != true) {
+        if (!configureVpnService(lender)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Configuration failed")
             return false
         }
@@ -153,19 +161,18 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     /**
-     * Configures the VPN service.
-     * @return True if the VPN service was configured successfully, false otherwise.
+     * Takes over the interface that another engine of this app leaves open, or creates one.
+     * @return True if there is an interface, false otherwise.
      */
-    private fun configureVpnService(): Boolean {
-        val builder = Builder()
-
-        // Configure network settings (addresses, routing and DNS)
-        configureNetworkSettings(builder)
-
-        // Configure app-specific settings (session name and per-app proxy)
-        configurePerAppProxy(builder)
-
-        // Close the old interface since the parameters have been changed
+    private fun configureVpnService(lender: IBinder?): Boolean {
+        // Every interface of this app that can be handed over has the same settings.
+        val lent = lender?.takeIf { TunnelInterface.isShareable() }?.let(TunnelInterface::takeFrom)
+        val next = lent ?: TunnelInterface.establish(Builder())
+        if (next == null) {
+            stopAllService()
+            return false
+        }
+        // Closed last: Android then hands the place over instead of ending the VPN in between.
         try {
             if (::mInterface.isInitialized) {
                 mInterface.close()
@@ -173,128 +180,10 @@ class CoreVpnService : VpnService(), ServiceControl {
         } catch (e: Exception) {
             LogUtil.w(AppConfig.TAG, "Failed to close old interface", e)
         }
-
-        // Configure platform-specific features
-        configurePlatformFeatures(builder)
-
-        // Create a new interface using the builder and save the parameters
-        try {
-            mInterface = builder.establish()!!
-            isRunning = true
-            return true
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to establish VPN interface", e)
-            stopAllService()
-        }
-        return false
-    }
-
-    /**
-     * Configures the basic network settings for the VPN.
-     * This includes IP addresses, routing rules, and DNS servers.
-     *
-     * @param builder The VPN Builder to configure
-     */
-    private fun configureNetworkSettings(builder: Builder) {
-        val vpnConfig = SettingsManager.getCurrentVpnInterfaceAddressConfig()
-        val bypassLan = SettingsManager.routingRulesetsBypassLan()
-
-        // Configure IPv4 settings
-        builder.setMtu(SettingsManager.getVpnMtu())
-        builder.addAddress(vpnConfig.ipv4Client, 30)
-
-        // Configure routing rules
-        if (bypassLan) {
-            AppConfig.ROUTED_IP_LIST.forEach {
-                val addr = it.split('/')
-                builder.addRoute(addr[0], addr[1].toInt())
-            }
-        } else {
-            builder.addRoute("0.0.0.0", 0)
-        }
-
-        // Configure IPv6 if enabled
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) {
-            builder.addAddress(vpnConfig.ipv6Client, 126)
-            if (bypassLan) {
-                builder.addRoute("2000::", 3) // Currently only 1/8 of total IPv6 is in use
-                builder.addRoute("fc00::", 18) // Xray-core default FakeIPv6 Pool
-            } else {
-                builder.addRoute("::", 0)
-            }
-        }
-
-        // Configure DNS servers
-        //if (MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED) == true) {
-        //  builder.addDnsServer(PRIVATE_VLAN4_ROUTER)
-        //} else {
-        SettingsManager.getVpnDnsServers().forEach {
-            if (Utils.isPureIpAddress(it)) {
-                builder.addDnsServer(it)
-            }
-        }
-
-        //builder.setSession(V2RayServiceManager.getRunningServerName())
-    }
-
-    /**
-     * Configures platform-specific VPN features for different Android versions.
-     *
-     * @param builder The VPN Builder to configure
-     */
-    private fun configurePlatformFeatures(builder: Builder) {
-        // Android Q (API 29) and above: Configure metering and HTTP proxy
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) {
-                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
-            }
-        }
-    }
-
-    /**
-     * Configures per-app proxy rules for the VPN builder.
-     *
-     * - If per-app proxy is not enabled, disallow the VPN service's own package.
-     * - If no apps are selected, disallow the VPN service's own package.
-     * - If bypass mode is enabled, disallow all selected apps (including self).
-     * - If proxy mode is enabled, only allow the selected apps (excluding self).
-     *
-     * @param builder The VPN Builder to configure.
-     */
-    private fun configurePerAppProxy(builder: Builder) {
-        val selfPackageName = BuildConfig.APPLICATION_ID
-
-        // If per-app proxy is not enabled, disallow the VPN service's own package and return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == false) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        // If no apps are selected, disallow the VPN service's own package and return
-        val apps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-        if (apps.isNullOrEmpty()) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
-        // Handle the VPN service's own package according to the mode
-        if (bypassApps) apps.add(selfPackageName) else apps.remove(selfPackageName)
-
-        apps.forEach {
-            try {
-                if (bypassApps) {
-                    // In bypass mode, disallow the selected apps
-                    builder.addDisallowedApplication(it)
-                } else {
-                    // In proxy mode, only allow the selected apps
-                    builder.addAllowedApplication(it)
-                }
-            } catch (e: PackageManager.NameNotFoundException) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to configure app", e)
-            }
-        }
+        mInterface = next
+        isRunning = true
+        if (lent == null) reportReplaced()
+        return true
     }
 
     /**

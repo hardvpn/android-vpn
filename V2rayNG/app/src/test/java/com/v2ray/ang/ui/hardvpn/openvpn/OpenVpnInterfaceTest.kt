@@ -67,4 +67,19 @@ class OpenVpnInterfaceTest {
             open.mappingTo(settings("10.8.0.6", routes = listOf(Subnet("0.0.0.0", 0), Subnet("::", 0)))),
         )
     }
+
+    @Test
+    fun `a server without DNS keeps servers that can be asked everywhere`() {
+        val shared = OpenVpnInterface(hasPublicDns = true).also {
+            it.addresses += Subnet("10.10.14.1", 30)
+            it.routes += Subnet("0.0.0.0", 0)
+            it.dns += "1.1.1.1"
+        }
+        val halves = listOf(Subnet("0.0.0.0", 1), Subnet("128.0.0.0", 1))
+        assertEquals(
+            listOf("10.10.14.1" to "10.9.1.3"),
+            shared.mappingTo(settings("10.9.1.3", dns = emptyList(), routes = halves)),
+        )
+        assertEquals(null, settings("10.9.1.2").mappingTo(settings("10.9.1.3", dns = emptyList())))
+    }
 }

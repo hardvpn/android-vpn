@@ -1,0 +1,519 @@
+diff --git a/tunnel/src/main/java/org/amnezia/awg/GoBackend.java b/tunnel/src/main/java/org/amnezia/awg/GoBackend.java
+index 3f168208..5d35fefd 100644
+--- a/tunnel/src/main/java/org/amnezia/awg/GoBackend.java
++++ b/tunnel/src/main/java/org/amnezia/awg/GoBackend.java
+@@ -12,7 +12,7 @@ public class GoBackend {
+ 
+     public static native void awgTurnOff(int handle);
+ 
+-    public static native int awgTurnOn(String ifName, int tunFd, String settings);
++    public static native int awgTurnOn(String ifName, int tunFd, String settings, String mapping);
+ 
+     public static native String awgVersion();
+ }
+diff --git a/tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java b/tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java
+index 2bb8026a..f45f225a 100644
+--- a/tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java
++++ b/tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java
+@@ -46,6 +46,7 @@ public final class GoBackend implements Backend {
+     private static final int DNS_RESOLUTION_RETRIES = 10;
+     private static final String TAG = "AmneziaWG/GoBackend";
+     @Nullable private static AlwaysOnCallback alwaysOnCallback;
++    @Nullable private static volatile SharedInterfaces sharedInterfaces;
+     private static GhettoCompletableFuture<VpnService> vpnService = new GhettoCompletableFuture<>();
+     private final Context context;
+     @Nullable private Config currentConfig;
+@@ -372,6 +373,17 @@ public final class GoBackend implements Backend {
+             // Build config
+             final String goConfig = config.toAwgUserspaceString();
+ 
++            final SharedInterface shared = sharedInterfaces == null ? null : sharedInterfaces.open(config);
++            if (shared != null) {
++                service.setUnderlyingNetworks(null);
++                try (final ParcelFileDescriptor tun = shared.descriptor) {
++                    currentTunnelHandle = awgTurnOn(tunnel.getName(), tun.detachFd(), goConfig, shared.mapping);
++                }
++                activated(service, tunnel, config);
++                tunnel.onStateChange(state);
++                return;
++            }
++
+             // Create the vpn tunnel with android API
+             final VpnService.Builder builder = service.getBuilder();
+             builder.setSession(tunnel.getName());
+@@ -418,18 +430,9 @@ public final class GoBackend implements Backend {
+                 if (tun == null)
+                     throw new BackendException(Reason.TUN_CREATION_ERROR);
+                 Log.d(TAG, "Go backend " + awgVersion());
+-                currentTunnelHandle = awgTurnOn(tunnel.getName(), tun.detachFd(), goConfig);
++                currentTunnelHandle = awgTurnOn(tunnel.getName(), tun.detachFd(), goConfig, "");
+             }
+-            if (currentTunnelHandle < 0)
+-                throw new BackendException(Reason.GO_ACTIVATION_ERROR_CODE, currentTunnelHandle);
+-
+-            currentTunnel = tunnel;
+-            currentConfig = config;
+-
+-            service.protect(awgGetSocketV4(currentTunnelHandle));
+-            service.protect(awgGetSocketV6(currentTunnelHandle));
+-
+-            launchStatusJob();
++            activated(service, tunnel, config);
+         } else {
+             if (currentTunnelHandle == -1) {
+                 Log.w(TAG, "Tunnel already down");
+@@ -449,6 +452,40 @@ public final class GoBackend implements Backend {
+         tunnel.onStateChange(state);
+     }
+ 
++    private void activated(final VpnService service, final Tunnel tunnel, final Config config) throws BackendException {
++        if (currentTunnelHandle < 0)
++            throw new BackendException(Reason.GO_ACTIVATION_ERROR_CODE, currentTunnelHandle);
++
++        currentTunnel = tunnel;
++        currentConfig = config;
++
++        service.protect(awgGetSocketV4(currentTunnelHandle));
++        service.protect(awgGetSocketV6(currentTunnelHandle));
++
++        launchStatusJob();
++    }
++
++    /** Offers an interface that is open already, so that Android does not have to replace it. */
++    public interface SharedInterfaces {
++        /** Null when the tunnel needs an interface of its own. The descriptor is closed by the tunnel. */
++        @Nullable SharedInterface open(Config config);
++    }
++
++    public static final class SharedInterface {
++        final ParcelFileDescriptor descriptor;
++        final String mapping;
++
++        /** @param mapping see newSharedTun in api-android.go */
++        public SharedInterface(final ParcelFileDescriptor descriptor, final String mapping) {
++            this.descriptor = descriptor;
++            this.mapping = mapping;
++        }
++    }
++
++    public static void setSharedInterfaces(@Nullable final SharedInterfaces interfaces) {
++        sharedInterfaces = interfaces;
++    }
++
+     /**
+      * Callback for {@link GoBackend} that is invoked when {@link VpnService} is started by the
+      * system's Always-On VPN mode.
+diff --git a/tunnel/tools/libwg-go/api-android.go b/tunnel/tools/libwg-go/api-android.go
+index 3af343d1..945697c2 100644
+--- a/tunnel/tools/libwg-go/api-android.go
++++ b/tunnel/tools/libwg-go/api-android.go
+@@ -10,14 +10,18 @@ package main
+ import "C"
+ 
+ import (
++	"encoding/binary"
+ 	"fmt"
+ 	"math"
+ 	"net"
++	"net/netip"
+ 	"os"
+ 	"os/signal"
+ 	"runtime"
+ 	"runtime/debug"
++	"strconv"
+ 	"strings"
++	"sync/atomic"
+ 	"unsafe"
+ 
+ 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+@@ -72,8 +76,335 @@ func init() {
+ 	}()
+ }
+ 
++// sharedTun lets a tunnel use a VPN interface that was opened for another one, because Android sends
++// traffic past the VPN for a moment whenever an interface is replaced. IPv4 packets are rewritten
++// between the address of the interface and the one the server assigned; the same is done for DNS.
++type sharedTun struct {
++	tun.Device
++	own, assigned [4]byte
++	mtu           int
++	// The DNS server the interface names and the one to ask instead. Equal when nothing is mapped.
++	dns, realDNS [4]byte
++	// Ports of the phone whose last question went to dns, for UDP and TCP.
++	asked [2][65536 / 32]atomic.Uint32
++}
++
++// newSharedTun reads "own assigned mtu dns realDNS"; an empty mapping leaves the device as it is.
++func newSharedTun(device tun.Device, mapping string) (tun.Device, error) {
++	if mapping == "" {
++		return device, nil
++	}
++	fields := strings.Fields(mapping)
++	if len(fields) != 5 {
++		return nil, fmt.Errorf("mapping has %d fields", len(fields))
++	}
++	t := &sharedTun{Device: device}
++	mtu, err := strconv.Atoi(fields[2])
++	if err != nil || mtu < 576 {
++		return nil, fmt.Errorf("mapping has no valid MTU")
++	}
++	t.mtu = mtu
++	for i, target := range map[int]*[4]byte{0: &t.own, 1: &t.assigned, 3: &t.dns, 4: &t.realDNS} {
++		address, err := netip.ParseAddr(fields[i])
++		if err != nil || !address.Is4() {
++			return nil, fmt.Errorf("mapping field %d is no IPv4 address", i)
++		}
++		*target = address.As4()
++	}
++	return t, nil
++}
++
++func (t *sharedTun) MTU() (int, error) {
++	return t.mtu, nil
++}
++
++func (t *sharedTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
++	n, err := t.Device.Read(bufs, sizes, offset)
++	for i := 0; i < n; i++ {
++		answer, forward := t.outbound(bufs[i][offset : offset+sizes[i]])
++		if forward {
++			continue
++		}
++		// The device skips empty packets.
++		sizes[i] = 0
++		if answer != nil {
++			t.Device.Write([][]byte{append(make([]byte, offset), answer...)}, offset)
++		}
++	}
++	return n, err
++}
++
++func (t *sharedTun) Write(bufs [][]byte, offset int) (int, error) {
++	for _, buf := range bufs {
++		t.inbound(buf[offset:])
++	}
++	return t.Device.Write(bufs, offset)
++}
++
++const (
++	ipSource       = 12
++	ipDestination  = 16
++	protoICMP      = 1
++	protoTCP       = 6
++	protoUDP       = 17
++	portDNS        = 53
++	portDNSOverTLS = 853
++)
++
++type ipv4Packet struct {
++	header   []byte
++	payload  []byte
++	protocol byte
++	first    bool
++}
++
++func parseIPv4(packet []byte) (p ipv4Packet, ok bool) {
++	if len(packet) < 20 || packet[0]>>4 != 4 {
++		return
++	}
++	size := int(packet[0]&0x0f) * 4
++	if size < 20 || size > len(packet) {
++		return
++	}
++	return ipv4Packet{
++		header:   packet[:size],
++		payload:  packet[size:],
++		protocol: packet[9],
++		first:    binary.BigEndian.Uint16(packet[6:])&0x1fff == 0,
++	}, true
++}
++
++func (p ipv4Packet) address(field int) [4]byte {
++	return [4]byte(p.header[field : field+4])
++}
++
++func (p ipv4Packet) hasPorts() bool {
++	return p.first && (p.protocol == protoTCP && len(p.payload) >= 20 || p.protocol == protoUDP && len(p.payload) >= 8)
++}
++
++// checksum of the transport header, or nil when the packet carries none.
++func (p ipv4Packet) checksum() []byte {
++	if !p.hasPorts() {
++		return nil
++	}
++	if p.protocol == protoTCP {
++		return p.payload[16:18]
++	}
++	if p.payload[6]|p.payload[7] == 0 {
++		return nil
++	}
++	return p.payload[6:8]
++}
++
++// adjustChecksum follows RFC 1624, equation 3.
++func adjustChecksum(checksum, before, after []byte) {
++	sum := uint32(^binary.BigEndian.Uint16(checksum))
++	for i := 0; i < len(before); i += 2 {
++		sum += uint32(^binary.BigEndian.Uint16(before[i:])) + uint32(binary.BigEndian.Uint16(after[i:]))
++	}
++	for sum>>16 != 0 {
++		sum = sum&0xffff + sum>>16
++	}
++	binary.BigEndian.PutUint16(checksum, ^uint16(sum))
++}
++
++func (p ipv4Packet) replace(field int, value [4]byte, transport []byte) {
++	at := p.header[field : field+4]
++	adjustChecksum(p.header[10:12], at, value[:])
++	if transport != nil {
++		adjustChecksum(transport, at, value[:])
++		// Zero would mean that a UDP packet has no checksum.
++		if p.protocol == protoUDP && transport[0]|transport[1] == 0 {
++			transport[0], transport[1] = 0xff, 0xff
++		}
++	}
++	copy(at, value[:])
++}
++
++// quoted returns the packet an ICMP error is about. The checksum of the error stays valid when an
++// address in it is replaced, because the quoted header sums up to the same value.
++func (p ipv4Packet) quoted() (ipv4Packet, bool) {
++	if p.protocol != protoICMP || !p.first || len(p.payload) < 28 {
++		return ipv4Packet{}, false
++	}
++	if kind := p.payload[0]; kind != 3 && kind != 11 && kind != 12 {
++		return ipv4Packet{}, false
++	}
++	return parseIPv4(p.payload[8:])
++}
++
++// clampMSS keeps the packets of a new TCP connection within the MTU of the tunnel.
++func (p ipv4Packet) clampMSS(mtu int) {
++	if p.protocol != protoTCP || !p.hasPorts() || p.payload[13]&0x02 == 0 {
++		return
++	}
++	size := int(p.payload[12]>>4) * 4
++	if size > len(p.payload) {
++		return
++	}
++	limit := uint16(mtu - 40)
++	for at := 20; at+1 < size; {
++		kind := p.payload[at]
++		if kind == 0 {
++			return
++		}
++		if kind == 1 {
++			at++
++			continue
++		}
++		length := int(p.payload[at+1])
++		if length < 2 || at+length > size {
++			return
++		}
++		if kind == 2 && length == 4 {
++			mss := p.payload[at+2 : at+4]
++			if binary.BigEndian.Uint16(mss) > limit {
++				// Written directly: the option may start at an odd offset.
++				binary.BigEndian.PutUint16(mss, limit)
++				p.sumTCP()
++			}
++			return
++		}
++		at += length
++	}
++}
++
++func onesComplementSum(sum uint32, data []byte) uint32 {
++	for ; len(data) > 1; data = data[2:] {
++		sum += uint32(binary.BigEndian.Uint16(data))
++	}
++	if len(data) == 1 {
++		sum += uint32(data[0]) << 8
++	}
++	for sum>>16 != 0 {
++		sum = sum&0xffff + sum>>16
++	}
++	return sum
++}
++
++func (p ipv4Packet) sumTCP() {
++	p.payload[16], p.payload[17] = 0, 0
++	sum := onesComplementSum(protoTCP+uint32(len(p.payload)), p.header[ipSource:ipDestination+4])
++	binary.BigEndian.PutUint16(p.payload[16:], ^uint16(onesComplementSum(sum, p.payload)))
++}
++
++// answerTo builds an empty packet back to the phone that seems to come from the target of p.
++func answerTo(p ipv4Packet, protocol byte, size int) ipv4Packet {
++	packet := make([]byte, 20+size)
++	packet[0] = 0x45
++	binary.BigEndian.PutUint16(packet[2:], uint16(len(packet)))
++	packet[8] = 64
++	packet[9] = protocol
++	copy(packet[ipSource:], p.header[ipDestination:ipDestination+4])
++	copy(packet[ipDestination:], p.header[ipSource:ipSource+4])
++	binary.BigEndian.PutUint16(packet[10:], ^uint16(onesComplementSum(0, packet[:20])))
++	answer, _ := parseIPv4(packet)
++	return answer
++}
++
++func (p ipv4Packet) bytes() []byte {
++	return p.header[:len(p.header)+len(p.payload)]
++}
++
++func tooBig(p ipv4Packet, mtu int) []byte {
++	quote := p.bytes()[:min(len(p.header)+8, len(p.header)+len(p.payload))]
++	answer := answerTo(p, protoICMP, 8+len(quote))
++	answer.payload[0], answer.payload[1] = 3, 4
++	binary.BigEndian.PutUint16(answer.payload[6:], uint16(mtu))
++	copy(answer.payload[8:], quote)
++	binary.BigEndian.PutUint16(answer.payload[2:], ^uint16(onesComplementSum(0, answer.payload)))
++	return answer.bytes()
++}
++
++func refused(p ipv4Packet) []byte {
++	if p.payload[13]&0x04 != 0 {
++		return nil
++	}
++	answer := answerTo(p, protoTCP, 20)
++	copy(answer.payload, p.payload[2:4])
++	copy(answer.payload[2:], p.payload[:2])
++	next := binary.BigEndian.Uint32(p.payload[4:]) + uint32(max(0, len(p.payload)-int(p.payload[12]>>4)*4))
++	if p.payload[13]&0x03 != 0 {
++		next++
++	}
++	copy(answer.payload[4:], p.payload[8:12])
++	binary.BigEndian.PutUint32(answer.payload[8:], next)
++	answer.payload[12] = 5 << 4
++	answer.payload[13] = 0x14
++	answer.sumTCP()
++	return answer.bytes()
++}
++
++func (t *sharedTun) port(p ipv4Packet, at int) (bits *atomic.Uint32, bit uint32) {
++	table := 0
++	if p.protocol == protoTCP {
++		table = 1
++	}
++	port := binary.BigEndian.Uint16(p.payload[at:])
++	return &t.asked[table][port/32], 1 << (port % 32)
++}
++
++// outbound prepares a packet from the phone. Without forward it goes no further, and answer, if
++// any, is the reply to the phone.
++func (t *sharedTun) outbound(packet []byte) (answer []byte, forward bool) {
++	p, ok := parseIPv4(packet)
++	if !ok {
++		return nil, true
++	}
++	if len(packet) > t.mtu && packet[6]&0x40 != 0 {
++		return tooBig(p, t.mtu), false
++	}
++	if t.dns != t.realDNS && p.hasPorts() {
++		toDNS := p.address(ipDestination) == t.dns
++		switch binary.BigEndian.Uint16(p.payload[2:]) {
++		case portDNS:
++			bits, bit := t.port(p, 0)
++			if toDNS {
++				bits.Or(bit)
++				p.replace(ipDestination, t.realDNS, p.checksum())
++			} else if bits.Load()&bit != 0 {
++				bits.And(^bit)
++			}
++		case portDNSOverTLS:
++			// Android tries this by itself. The mapped server may not offer it, and Android asks
++			// it in the usual way at once when the connection is refused.
++			if toDNS && p.protocol == protoTCP {
++				return refused(p), false
++			}
++		}
++	}
++	if p.address(ipSource) == t.own {
++		p.replace(ipSource, t.assigned, p.checksum())
++	}
++	p.clampMSS(t.mtu)
++	if inner, ok := p.quoted(); ok && inner.address(ipDestination) == t.own {
++		inner.replace(ipDestination, t.assigned, nil)
++	}
++	return nil, true
++}
++
++func (t *sharedTun) inbound(packet []byte) {
++	p, ok := parseIPv4(packet)
++	if !ok {
++		return
++	}
++	if p.address(ipDestination) == t.assigned {
++		p.replace(ipDestination, t.own, p.checksum())
++	}
++	if t.dns != t.realDNS && p.hasPorts() && binary.BigEndian.Uint16(p.payload) == portDNS && p.address(ipSource) == t.realDNS {
++		if bits, bit := t.port(p, 2); bits.Load()&bit != 0 {
++			p.replace(ipSource, t.dns, p.checksum())
++		}
++	}
++	p.clampMSS(t.mtu)
++	// The phone matches an error to its connection by the packet quoted in it.
++	if inner, ok := p.quoted(); ok && inner.address(ipSource) == t.assigned {
++		inner.replace(ipSource, t.own, nil)
++	}
++}
++
+ //export awgTurnOn
+-func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
++func awgTurnOn(interfaceName string, tunFd int32, settings string, mapping string) int32 {
+ 	tag := cstring("AmneziaWG/" + interfaceName)
+ 	logger := &device.Logger{
+ 		Verbosef: AndroidLogger{level: C.ANDROID_LOG_DEBUG, tag: tag}.Printf,
+@@ -86,6 +417,12 @@ func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
+ 		logger.Errorf("CreateUnmonitoredTUNFromFD: %v", err)
+ 		return -1
+ 	}
++	tun, err = newSharedTun(tun, mapping)
++	if err != nil {
++		unix.Close(int(tunFd))
++		logger.Errorf("Shared interface: %v", err)
++		return -1
++	}
+ 
+ 	logger.Verbosef("Attaching to interface %v", name)
+ 	device := device.NewDevice(tun, conn.NewStdNetBind(), logger)
+diff --git a/tunnel/tools/libwg-go/jni.c b/tunnel/tools/libwg-go/jni.c
+index 237043e5..f5e4f1fe 100644
+--- a/tunnel/tools/libwg-go/jni.c
++++ b/tunnel/tools/libwg-go/jni.c
+@@ -8,28 +8,34 @@
+ #include <string.h>
+ 
+ struct go_string { const char *str; long n; };
+-extern int awgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings);
++extern int awgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings, struct go_string mapping);
+ extern void awgTurnOff(int handle);
+ extern int awgGetSocketV4(int handle);
+ extern int awgGetSocketV6(int handle);
+ extern char *awgGetConfig(int handle);
+ extern char *awgVersion();
+ 
+-JNIEXPORT jint JNICALL Java_org_amnezia_awg_GoBackend_awgTurnOn(JNIEnv *env, jclass c, jstring ifname, jint tun_fd, jstring settings)
++JNIEXPORT jint JNICALL Java_org_amnezia_awg_GoBackend_awgTurnOn(JNIEnv *env, jclass c, jstring ifname, jint tun_fd, jstring settings, jstring mapping)
+ {
+ 	const char *ifname_str = (*env)->GetStringUTFChars(env, ifname, 0);
+ 	size_t ifname_len = (*env)->GetStringUTFLength(env, ifname);
+ 	const char *settings_str = (*env)->GetStringUTFChars(env, settings, 0);
+ 	size_t settings_len = (*env)->GetStringUTFLength(env, settings);
++	const char *mapping_str = (*env)->GetStringUTFChars(env, mapping, 0);
++	size_t mapping_len = (*env)->GetStringUTFLength(env, mapping);
+ 	int ret = awgTurnOn((struct go_string){
+ 		.str = ifname_str,
+ 		.n = ifname_len
+ 	}, tun_fd, (struct go_string){
+ 		.str = settings_str,
+ 		.n = settings_len
++	}, (struct go_string){
++		.str = mapping_str,
++		.n = mapping_len
+ 	});
+ 	(*env)->ReleaseStringUTFChars(env, ifname, ifname_str);
+ 	(*env)->ReleaseStringUTFChars(env, settings, settings_str);
++	(*env)->ReleaseStringUTFChars(env, mapping, mapping_str);
+ 	return ret;
+ }
+ 

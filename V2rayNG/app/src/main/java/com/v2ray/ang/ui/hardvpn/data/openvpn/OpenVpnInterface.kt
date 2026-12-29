@@ -1,7 +1,11 @@
 package com.v2ray.ang.ui.hardvpn.data.openvpn
 
-/** Settings of a VPN interface, as an OpenVPN server asks for them. */
-class OpenVpnInterface {
+/**
+ * Settings of a VPN interface, as an OpenVPN server asks for them.
+ *
+ * @param hasPublicDns its DNS servers can be asked through every server
+ */
+class OpenVpnInterface(private val hasPublicDns: Boolean = false) {
 
     data class Subnet(val address: String, val prefix: Int)
 
@@ -25,8 +29,9 @@ class OpenVpnInterface {
         // Larger packets than the server takes would be lost.
         if (mtu > next.mtu || reach() != next.reach()) return null
         val servers = next.dns.filter(::isIpv4)
-        if (dns.any { !isIpv4(it) } || (dns.isEmpty() != servers.isEmpty())) return null
-        val changed = dns.withIndex()
+        if (dns.any { !isIpv4(it) } || (dns.isEmpty() && servers.isNotEmpty())) return null
+        if (servers.isEmpty() && dns.isNotEmpty() && !hasPublicDns) return null
+        val changed = if (servers.isEmpty()) emptyList() else dns.withIndex()
             .filter { (_, address) -> address !in servers }
             .map { (index, address) -> address to servers[index.coerceAtMost(servers.lastIndex)] }
         return if (own == assigned && changed.isEmpty()) emptyList() else listOf(own to assigned) + changed

@@ -278,10 +278,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             _uiState.map { state -> state.wireGuard.activeProfileId.takeIf { state.isConnected } }.distinctUntilChanged()
                 .collectLatest { if (it != null) watchWireGuard() }
         }
-        viewModelScope.launch {
-            _uiState.first { it.isConnected }
-            switchGuard.prepare()
-        }
+        switchGuard.prepare()
         viewModelScope.launch {
             uiState.map { it.isSwitching || it.isBusy }.distinctUntilChanged().collect { if (!it) switchGuard.open() }
         }
@@ -854,7 +851,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun stopEngineAndAwait() {
         _uiState.value = _uiState.value.copy(phase = ConnectionPhase.Disconnecting)
-        if (_uiState.value.isSwitching) switchGuard.block()
+        if (_uiState.value.isSwitching) switchGuard.block(fromXray = true)
         val startedAt = SystemClock.elapsedRealtime()
         while (true) {
             val handled = engine.stop()
@@ -2280,7 +2277,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
      * a failed state query is never treated as proof the tunnel stopped.
      */
     private suspend fun disconnectAndVerify(tunnel: ExclusiveTunnel): Boolean {
-        if (_uiState.value.isSwitching) switchGuard.block()
+        if (_uiState.value.isSwitching) switchGuard.block(fromXray = false)
         // Not awaited directly: it blocks behind a running transition, and the button must come
         // back within the time limit even then.
         val request = viewModelScope.launch(Dispatchers.IO) { runCatching { tunnel.disconnect() } }

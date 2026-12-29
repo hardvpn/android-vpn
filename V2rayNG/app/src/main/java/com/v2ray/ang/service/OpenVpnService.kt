@@ -238,6 +238,7 @@ class OpenVpnService : VpnService() {
                     scope.cancel()
                     heldInterface?.close()
                     heldInterface = null
+                    SwitchGuardService.release()
                     Handler(Looper.getMainLooper()).post { stopSelf() }
                 }
             }
@@ -457,6 +458,7 @@ class OpenVpnService : VpnService() {
 
         /** Prevents the moment in which Android routes past the VPN while an interface is replaced. */
         private fun reuseInterface(): Int? {
+            if (heldInterface == null) takeSharedInterface()
             val held = heldInterface ?: return null
             // Closed by Android when another VPN took over, but then the session ends as well.
             val mapping = heldSettings.mappingTo(settings) ?: return null
@@ -468,6 +470,14 @@ class OpenVpnService : VpnService() {
                 LogUtil.e(AppConfig.TAG, "OpenVPN interface could not be used again", e)
                 null
             }
+        }
+
+        /** Most servers can use the interface all engines share, so a switch never replaces it. */
+        private fun takeSharedInterface() {
+            val shared = TunnelInterface.settings()
+            if (shared.mappingTo(settings) == null) return
+            heldInterface = SwitchGuardService.take() ?: return
+            heldSettings = shared
         }
 
         private fun createInterface(): Int = try {

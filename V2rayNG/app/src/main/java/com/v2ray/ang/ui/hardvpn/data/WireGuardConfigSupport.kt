@@ -1,5 +1,9 @@
 package com.v2ray.ang.ui.hardvpn.data
 
+import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnInterface
+import org.amnezia.awg.config.Config
+import java.net.Inet4Address
+
 /**
  * Pure, Android-free structural summary of a WireGuard / AmneziaWG
  * configuration text (wg-quick format).
@@ -12,6 +16,12 @@ package com.v2ray.ang.ui.hardvpn.data
  * and the raw text is stored exactly as the user provided it.
  */
 object WireGuardConfigSupport {
+
+    /** Of the engine, for a configuration that names none. */
+    private const val DEFAULT_MTU = 1280
+
+    /** What every IPv4 network must carry. */
+    private const val MIN_MTU = 576
 
     data class Summary(
         val peerCount: Int,
@@ -40,6 +50,25 @@ object WireGuardConfigSupport {
         val at = lines.indexOfFirst { it.content().equals("[Interface]", ignoreCase = true) }
         if (named || at < 0) return text
         return (lines.take(at + 1) + "ExcludedApplications = $packageName" + lines.drop(at + 1)).joinToString("\n")
+    }
+
+    /**
+     * What the engine has to rewrite so that [config] can use the open interface [shared]: "address
+     * of the interface, address of the tunnel, MTU of the tunnel, DNS server of the interface, DNS
+     * server of the tunnel". Null when it needs an interface of its own.
+     */
+    fun mappingFor(config: Config, packageName: String, shared: OpenVpnInterface): String? {
+        val settings = config.`interface`
+        val address = settings.addresses.firstOrNull { it.address is Inet4Address }?.address?.hostAddress ?: return null
+        if (settings.includedApplications.isNotEmpty() || (settings.excludedApplications - packageName).isNotEmpty()) return null
+        val routes = config.peers.flatMap { it.allowedIps }.filter { it.address is Inet4Address }
+        if (routes.none { it.mask == 0 } && routes.count { it.mask == 1 } != 2) return null
+        val own = shared.addresses.first().address
+        val dns = shared.dns.singleOrNull() ?: return null
+        val asked = settings.dnsServers.firstOrNull { it is Inet4Address }?.hostAddress ?: dns
+        val mtu = settings.mtu.orElse(DEFAULT_MTU).coerceAtMost(shared.mtu)
+        if (mtu < MIN_MTU) return null
+        return listOf(own, address, mtu, dns, asked).joinToString(" ")
     }
 
     fun summarize(text: String): Summary {

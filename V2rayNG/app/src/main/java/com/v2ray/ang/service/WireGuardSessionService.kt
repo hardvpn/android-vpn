@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
  * Foreground-service shell for an active WireGuard (AmneziaWG) session.
  *
  * The AmneziaWG engine's own `GoBackend$VpnService` (inside the pinned AAR)
- * performs the real VPN setup but intentionally stays a plain started service
- * — the upstream engine is never modified. That leaves a tunnel running at
+ * performs the real VPN setup but intentionally stays a plain started service.
+ * That leaves a tunnel running at
  * plain service importance while the Xray path of this app runs as a foreground
  * service, so this class closes the gap: while the tunnel is confirmed UP the
  * app holds a low-priority, ongoing notification (started from the UI process,

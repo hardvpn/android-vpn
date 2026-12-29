@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 plugins {
     alias(libs.plugins.android.application)
@@ -1101,9 +1102,11 @@ val awgSubmoduleDir = layout.projectDirectory.asFile.parentFile.parentFile.resol
 val awgBuiltAar = awgSubmoduleDir.resolve("tunnel/build/outputs/aar/tunnel-release.aar")
 
 /**
- * Apply amneziawg-windows.patch (repository root) to the pinned
- * amneziawg-android checkout: Windows host-compiler selection for elf-cleaner,
- * plus portable locking and a Windows Go toolchain download in libwg-go.
+ * Applies [patchName] (repository root) to the pinned amneziawg-android checkout.
+ *  - amneziawg-windows.patch: Windows host-compiler selection for elf-cleaner, plus portable
+ *    locking and a Windows Go toolchain download in libwg-go;
+ *  - amneziawg-shared-interface.patch: lets a tunnel use the VPN interface that is open already.
+ * No file is in both, because each patch restores its own files when it does not apply.
  *
  * Deterministic and idempotent on every host:
  *  - git is handed an LF copy of the patch and the touched files are
@@ -1120,8 +1123,8 @@ val awgBuiltAar = awgSubmoduleDir.resolve("tunnel/build/outputs/aar/tunnel-relea
  *  - every failure stops the build with git's own diagnostic; no native
  *    build step is ever skipped and the pinned revision is never changed.
  */
-fun applyAwgWindowsPatch(submoduleDir: File) {
-    val patchFile = repoRootDir.resolve("amneziawg-windows.patch")
+fun applyAwgPatch(submoduleDir: File, patchName: String) {
+    val patchFile = repoRootDir.resolve(patchName)
     if (!patchFile.isFile) {
         throw GradleException("missing ${patchFile.name} at the repository root")
     }
@@ -1144,7 +1147,7 @@ fun applyAwgWindowsPatch(submoduleDir: File) {
     // affects the submodule can hold the patch file itself with CRLF. A
     // unique temp name keeps concurrent builds from sharing one file; it is
     // removed when the (daemon) JVM exits.
-    val lfPatch = File.createTempFile("amneziawg-windows", ".patch").apply {
+    val lfPatch = File.createTempFile("amneziawg", ".patch").apply {
         writeText(patchFile.readText(Charsets.UTF_8).replace("\r\n", "\n"), Charsets.UTF_8)
         deleteOnExit()
     }
@@ -1176,14 +1179,14 @@ fun applyAwgWindowsPatch(submoduleDir: File) {
         )
         if (restored != 0) {
             throw GradleException(
-                "amneziawg-windows.patch does not apply to the pinned amneziawg-android checkout " +
+                "$patchName does not apply to the pinned amneziawg-android checkout " +
                     "and the pinned files could not be restored:\n" + forwardOutput + restoreOutput
             )
         }
         val (recheckOk, recheckOutput) = git("apply", "--check", lfPatch.absolutePath)
         if (recheckOk != 0) {
             throw GradleException(
-                "amneziawg-windows.patch does not apply to the pinned amneziawg-android checkout " +
+                "$patchName does not apply to the pinned amneziawg-android checkout " +
                     "even after restoring the pinned file contents (is the submodule checkout " +
                     "at the pinned revision?):\n" + recheckOutput
             )
@@ -1191,7 +1194,7 @@ fun applyAwgWindowsPatch(submoduleDir: File) {
     }
     val (applied, applyOutput) = git("apply", lfPatch.absolutePath)
     if (applied != 0) {
-        throw GradleException("failed to apply amneziawg-windows.patch:\n" + applyOutput)
+        throw GradleException("failed to apply $patchName:\n" + applyOutput)
     }
 }
 
@@ -1199,8 +1202,13 @@ fun isValidAwgAar(file: File): Boolean {
     if (!file.isFile || file.length() < 100_000) return false
     return try {
         ZipFile(file).use { zip ->
-            zip.getEntry("classes.jar") != null &&
-                zip.entries().asSequence().any { it.name.startsWith("jni/") && it.name.endsWith(".so") }
+            // An archive from before the shared interface patch is built again.
+            val patched = zip.getEntry("classes.jar")?.let { classes ->
+                ZipInputStream(zip.getInputStream(classes)).use { jar ->
+                    generateSequence { jar.nextEntry }.any { it.name.endsWith("GoBackend\$SharedInterface.class") }
+                }
+            } == true
+            patched && zip.entries().asSequence().any { it.name.startsWith("jni/") && it.name.endsWith(".so") }
         }
     } catch (e: Exception) {
         false
@@ -1227,7 +1235,8 @@ val buildAwgTunnelAar by tasks.registering(Exec::class) {
         // Apply the Windows-compat patch for the pinned submodule (host-compiler
         // selection for elf-cleaner; portable locking + Windows Go toolchain in
         // libwg-go). Idempotent — never changes the submodule pin.
-        applyAwgWindowsPatch(awgSubmoduleDir)
+        applyAwgPatch(awgSubmoduleDir, "amneziawg-windows.patch")
+        applyAwgPatch(awgSubmoduleDir, "amneziawg-shared-interface.patch")
         // The nested AGP pins ndkVersion = 26.1.10909125, so the exact pinned
         // NDK must exist under a candidate SDK root — a legacy ndk-bundle or
         // $NDK_HOME substitute cannot satisfy it. Install it through the
