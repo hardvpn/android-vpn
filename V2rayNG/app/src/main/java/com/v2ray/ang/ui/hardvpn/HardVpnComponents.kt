@@ -42,7 +42,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,7 +83,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.util.Utils
 import java.util.Locale
 
 /*
@@ -915,4 +922,28 @@ fun ConfirmDialog(
             }
         },
     )
+}
+
+/** Opens a link, but only after the user agreed to leave the app. */
+@Composable
+fun rememberLinkOpener(): (String) -> Unit {
+    val context = LocalContext.current
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+
+    pending?.let { url ->
+        val instagram = url == AppConfig.SPONSOR_INSTAGRAM_URL
+        ConfirmDialog(
+            title = stringResource(if (instagram) R.string.hv_link_instagram_title else R.string.hv_link_title),
+            message = if (instagram) stringResource(R.string.hv_link_instagram_body)
+            // Isolated left to right, so that the address keeps its order in a Persian sentence.
+            else stringResource(R.string.hv_link_body, "\u2066" + url.toUri().host.orEmpty() + "\u2069"),
+            confirmLabel = stringResource(R.string.hv_link_open),
+            onDismiss = { pending = null },
+            onConfirm = {
+                pending = null
+                Utils.openUri(context, url)
+            },
+        )
+    }
+    return { pending = it }
 }

@@ -132,7 +132,7 @@ object ListDownload {
             totalTimeout = DOWNLOAD_TIMEOUT_MS,
             answerTimeout = attempt.answerTimeoutMs,
             maxBytes = MAX_BYTES,
-            httpPort = if (attempt.proxied) SettingsManager.getHttpPort() else 0,
+            httpPort = if (attempt.proxied) AppConfig.PORT_SOCKS else 0,
             proxyUsername = SettingsManager.getSocksUsername(),
             proxyPassword = SettingsManager.getSocksPassword(),
             requestHeaders = knownEtag?.let { JsonUtil.toJson(mapOf("If-None-Match" to it)) },

@@ -42,7 +42,6 @@ enum class AppIcon(pathData: String, val mirrored: Boolean = false) {
     Power("M12 3.5V11.5 M7 6.3A8 8 0 1 0 17 6.3"),
     Gauge("M4.9 18A9 9 0 1 1 19.1 18 M12 13.5L15.8 9"),
     Layers("M12 3.5L3.5 8L12 12.5L20.5 8Z M3.5 12L12 16.5L20.5 12 M3.5 16L12 20.5L20.5 16"),
-    Crown("M4.2 17.5L3 7.5L8 11.3L12 5L16 11.3L21 7.5L19.8 17.5Z"),
     Sort("M4 7H20 M4 12H15 M4 17H10", mirrored = true),
     Paste("M9 4.5H6.5A1.5 1.5 0 0 0 5 6V19A1.5 1.5 0 0 0 6.5 20.5H17.5A1.5 1.5 0 0 0 19 19V6A1.5 1.5 0 0 0 17.5 4.5H15 M9 3H15V6.5H9Z"),
     OpenVpn("M12 3A9 9 0 0 1 15.2 20.4L13.7 15.3A3.7 3.7 0 1 0 10.3 15.3L8.8 20.4A9 9 0 0 1 12 3Z");

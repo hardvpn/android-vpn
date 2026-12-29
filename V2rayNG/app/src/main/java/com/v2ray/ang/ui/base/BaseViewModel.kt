@@ -3,18 +3,11 @@ package com.v2ray.ang.ui.base
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.AppLocaleManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 
 /**
  * Base ViewModel that encapsulates common UI event handling logic.
@@ -30,13 +23,6 @@ abstract class BaseViewModel(application: Application) : AndroidViewModel(applic
 
     protected val localizedContext: Context
         get() = AppLocaleManager.localizedContext(app)
-
-    @Suppress("PropertyName")
-    protected val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
-
-    @Suppress("PropertyName")
-    protected val _viewModelEvent = Channel<ViewModelEvent>()
 
     /**
      * Send neutral toast event (Resource ID).
@@ -99,19 +85,5 @@ abstract class BaseViewModel(application: Application) : AndroidViewModel(applic
      */
     fun getQuantityString(resId: Int, quantity: Int, vararg formatArgs: Any): String {
         return localizedContext.resources.getQuantityString(resId, quantity, *formatArgs)
-    }
-
-    /**
-     * Helper method: execute task in coroutine and automatically manage isLoading state.
-     */
-    protected fun launchLoading(block: suspend CoroutineScope.() -> Unit) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            try {
-                block()
-            } finally {
-                _isLoading.value = false
-            }
-        }
     }
 }

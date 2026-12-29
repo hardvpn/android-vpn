@@ -25,33 +25,6 @@
 
     <!-- Preferences -->
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    <string name="toast_warning_pref_proxysharing_short">Allow connections from the LAN. Make sure you are in a trusted network</string>
-
-
-
-
-
-
-
-
     <!-- AboutActivity -->
     <string name="title_privacy_policy">Privacy policy</string>
     <string name="title_about">About</string>
@@ -59,32 +32,14 @@
     <string name="title_oss_license">Open-source licenses</string>
     <string name="title_translators">Translators</string>
 
-
-
-
     <string name="title_service_restart">Restart service</string>
     <string name="title_real_ping_all_server">Test real delays</string>
-
 
     <!-- RoutingSettingActivity -->
 
     <string name="connection_running_task_left">Tests running: %s</string>
 
-
-
-
-
     <!-- BackupActivity -->
-
-
-
-
-
-
-
-
-
-
 
     <string name="toast_permission_denied_for">%1$s permission denied</string>
     <string name="acc_start">Start service</string>

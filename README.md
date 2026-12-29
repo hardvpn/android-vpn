@@ -26,7 +26,7 @@ add your own.
 
 ## Features
 
-- **Xray:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and more, from links or subscriptions.
+- **Xray:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and more, from lists the app keeps up to date.
 - **WireGuard and AmneziaWG:** paste a configuration and connect. Profiles are stored encrypted, with
   a key held by the Android Keystore.
 - **OpenVPN:** server lists of `.ovpn` profiles, on the OpenVPN 3 core.

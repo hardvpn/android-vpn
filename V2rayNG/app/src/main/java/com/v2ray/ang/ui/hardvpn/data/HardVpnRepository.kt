@@ -24,7 +24,6 @@ import com.v2ray.ang.ui.hardvpn.countryDisplayName
 import com.v2ray.ang.ui.hardvpn.detectCountryCode
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,7 +40,6 @@ import java.util.UUID
  *    of source ids kept in MMKV settings under [sourcesKey].
  *  - Home and ExploreVPN servers are only ever read through their own source ids, so the two
  *    lists can never merge, even though both live in v2rayNG's existing profile storage.
- *  - Manual imports use a dedicated bucket that is never referenced by a domain index.
  *  - Subscription URLs are never returned to the UI. Only names and counts are exposed.
  *
  * Nothing in this class writes to the existing v2rayNG profiles of a user who never used
@@ -58,14 +56,11 @@ class HardVpnRepository(private val app: AngApplication) {
         AppLocaleManager.localizedContext(app).getString(id, *args)
 
     companion object {
-        /** Bucket id for configurations the user imported by hand. */
-        const val MANUAL_BUCKET = "hardvpn_manual"
         private const val KEY_COUNTRIES = "hardvpn_countries_"
 
         private const val PREFIX = "hardvpn_"
         private const val SELECTED_HOME = "hardvpn_selected_home"
         private const val SELECTED_EXPLORE = "hardvpn_selected_explore"
-        private const val SELECTED_MANUAL = "hardvpn_selected_manual"
         private const val SELECTED_NAME = "hardvpn_selected_name_"
         private const val HOME_CHOSEN = "hardvpn_home_chosen"
         private const val AUTO_SELECT_HOME = "hardvpn_auto_select_home"
@@ -73,7 +68,7 @@ class HardVpnRepository(private val app: AngApplication) {
         private const val TERMS_ACCEPTED_VERSION = "hardvpn_terms_accepted_version"
 
         /** Raise it when the terms or the VPN data notice change in substance: users are asked again. */
-        private const val TERMS_VERSION = 2L
+        private const val TERMS_VERSION = 3L
 
         private const val WG_PROFILES = "hardvpn_wg_profiles"
         private const val AUTO_PING_MEASURED_AT = "hardvpn_auto_ping_measured_at"
@@ -90,8 +85,6 @@ class HardVpnRepository(private val app: AngApplication) {
         )
         private val WHITESPACE = Regex("\\s+")
 
-        /** Sections filled from subscription links. */
-        private val XRAY_DOMAINS = listOf(ConfigDomain.Home, ConfigDomain.Explore)
         private const val REFRESH_LOCK = "hardvpn_list_refresh.lock"
         private val refreshMutex = Mutex()
     }
@@ -101,7 +94,6 @@ class HardVpnRepository(private val app: AngApplication) {
     private fun selectedKey(domain: ConfigDomain) = when (domain) {
         ConfigDomain.Home -> SELECTED_HOME
         ConfigDomain.Explore -> SELECTED_EXPLORE
-        ConfigDomain.Manual -> SELECTED_MANUAL
     }
 
     private fun sourceFailureKey(sourceId: String) = "${PREFIX}source_failed_$sourceId"
@@ -159,32 +151,12 @@ class HardVpnRepository(private val app: AngApplication) {
             val item = MmkvManager.decodeSubscription(id) ?: return@mapNotNull null
             SourceUi(
                 id = id,
-                name = if (id == DonatedServers.EXPLORE_SOURCE_ID) localized(R.string.hv_donated_source)
-                else sanitizeName(item.remarks).ifBlank { "Source" },
+                name = sanitizeName(item.remarks).ifBlank { "Source" },
                 serverCount = MmkvManager.decodeServerList(id).size,
                 lastUpdatedAt = item.lastUpdated,
                 failedLastRefresh = MmkvManager.decodeSettingsBool(sourceFailureKey(id), false),
-                builtIn = isBuiltIn(id),
             )
         }
-
-    /** Manual bucket contents plus configurations owned by Import Config subscriptions. */
-    suspend fun loadManual(): List<SafeServer> = withContext(Dispatchers.IO) {
-        val servers = ArrayList<SafeServer>()
-        MmkvManager.decodeServerList(MANUAL_BUCKET).forEach { guid ->
-            toSafeServer(guid, ConfigDomain.Manual, MANUAL_BUCKET, localized(R.string.hardvpn_msg_label_manual))
-                ?.let { servers.add(it) }
-        }
-        loadSources(ConfigDomain.Manual).forEach { source ->
-            MmkvManager.decodeServerList(source.id).forEach { guid ->
-                toSafeServer(guid, ConfigDomain.Manual, source.id, source.name)
-                    ?.let { servers.add(it) }
-            }
-        }
-        servers
-    }
-
-    /** Import Config subscription sources (names and counts only, never URLs). */
 
     /**
      * Projects one stored profile into the safe display model.
@@ -221,7 +193,7 @@ class HardVpnRepository(private val app: AngApplication) {
             domain = domain,
             sourceId = sourceId,
             sourceName = sourceName,
-            official = domain == ConfigDomain.Home && isBuiltIn(sourceId),
+            official = domain == ConfigDomain.Home,
         )
     }
 
@@ -321,54 +293,6 @@ class HardVpnRepository(private val app: AngApplication) {
     // Sources (subscriptions)
     // ------------------------------------------------------------------
 
-    sealed interface AddSourceResult {
-        data class Added(val sourceId: String) : AddSourceResult
-        data class Rejected(val reason: String) : AddSourceResult
-    }
-
-    /**
-     * Adds a source to [domain] and imports its first batch.
-     *
-     * The URL is validated with v2rayNG's own rules, stored through the existing subscription
-     * storage and never echoed back to the caller or logged.
-     */
-    suspend fun addSource(
-        domain: ConfigDomain,
-        name: String,
-        url: String,
-    ): AddSourceResult = withContext(Dispatchers.IO) {
-        val trimmedUrl = url.trim()
-        val displayName = sanitizeName(name).ifBlank { "Source" }
-
-        if (trimmedUrl.isEmpty()) return@withContext AddSourceResult.Rejected(localized(R.string.hardvpn_msg_url_required))
-        if (!Utils.isValidSubUrl(trimmedUrl)) {
-            return@withContext AddSourceResult.Rejected(localized(R.string.hardvpn_msg_url_unsupported))
-        }
-        val duplicate = ConfigDomain.entries
-            .flatMap { sourceIds(it) }
-            .any { MmkvManager.decodeSubscription(it)?.url == trimmedUrl }
-        if (duplicate) {
-            return@withContext AddSourceResult.Rejected(localized(R.string.hardvpn_msg_source_exists))
-        }
-
-        val sourceId = UUID.randomUUID().toString()
-        val item = SubscriptionItem(
-            remarks = displayName,
-            url = trimmedUrl,
-            enabled = true,
-            // ServerListUpdateWorker refreshes it daily.
-            autoUpdate = false,
-        )
-        runCatching { MmkvManager.encodeSubscription(sourceId, item) }
-            .onFailure { return@withContext AddSourceResult.Rejected(localized(R.string.hardvpn_msg_source_save_failed)) }
-
-        storeSourceIds(domain, sourceIds(domain) + sourceId)
-
-        // A failed first download keeps the source, so the user can retry.
-        refreshSource(sourceId, route = null)
-        AddSourceResult.Added(sourceId)
-    }
-
     /**
      * Makes the stored sources match [BuiltInSources] and downloads every list that is missing or
      * older than [maxAgeMs]. Returns the sections whose servers changed.
@@ -382,9 +306,9 @@ class HardVpnRepository(private val app: AngApplication) {
         maxAgeMs: Long = BuiltInSources.MAX_AGE_MS,
     ): Set<ConfigDomain> = withContext(Dispatchers.IO) {
         val changed = mutableSetOf<ConfigDomain>()
-        XRAY_DOMAINS.forEach { domain ->
+        ConfigDomain.entries.forEach { domain ->
             sourceIds(domain)
-                .filter { isBuiltIn(it) && BuiltInSources.find(it)?.domain != domain }
+                .filter { BuiltInSources.find(it)?.domain != domain }
                 .forEach { removeSource(domain, it); changed += domain }
         }
         BuiltInSources.xray.forEach { source ->
@@ -406,7 +330,7 @@ class HardVpnRepository(private val app: AngApplication) {
             }
             if (source.signed != null && withRefreshLock { installStarter(source.id, source.signed) }) changed += source.domain
         }
-        XRAY_DOMAINS.forEach { domain ->
+        ConfigDomain.entries.forEach { domain ->
             sourceIds(domain).forEach { id ->
                 if (route == null || !isOverdue(id, maxAgeMs)) return@forEach
                 val hasServers = MmkvManager.decodeServerList(id).isNotEmpty()
@@ -417,7 +341,7 @@ class HardVpnRepository(private val app: AngApplication) {
         changed
     }
 
-    fun hasOverdueSource(): Boolean = XRAY_DOMAINS.any { domain -> sourceIds(domain).any { isOverdue(it) } }
+    fun hasOverdueSource(): Boolean = ConfigDomain.entries.any { domain -> sourceIds(domain).any { isOverdue(it) } }
 
     private fun isOverdue(sourceId: String, maxAgeMs: Long = BuiltInSources.MAX_AGE_MS): Boolean {
         val item = MmkvManager.decodeSubscription(sourceId) ?: return false
@@ -426,9 +350,6 @@ class HardVpnRepository(private val app: AngApplication) {
         val servers = if (signed != null && SignedLists.wasLoaded(signed)) 1 else MmkvManager.decodeServerList(sourceId).size
         return isListOverdue(item.lastUpdated, System.currentTimeMillis(), servers, maxAgeMs)
     }
-
-    private fun isBuiltIn(sourceId: String): Boolean =
-        sourceId == DonatedServers.EXPLORE_SOURCE_ID || sourceId.startsWith(BuiltInSources.ID_PREFIX)
 
     /** Removes a source and only that source's profiles. */
     fun removeSource(domain: ConfigDomain, sourceId: String) {
@@ -507,9 +428,8 @@ class HardVpnRepository(private val app: AngApplication) {
     }
 
     private fun downloadList(sourceId: String, item: SubscriptionItem): SubscriptionUpdateResult {
-        val source = BuiltInSources.find(sourceId)
-            ?: return AngConfigManager.updateConfigViaSub(SubscriptionCache(sourceId, item))
         var result = SubscriptionUpdateResult(failureCount = 1)
+        val source = BuiltInSources.find(sourceId) ?: return result
         fun replaceWith(text: String): Boolean {
             result = AngConfigManager.replaceConfigsOfSub(SubscriptionCache(sourceId, item.copy()), text)
             return result.successCount > 0

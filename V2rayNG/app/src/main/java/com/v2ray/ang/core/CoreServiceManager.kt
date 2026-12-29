@@ -15,22 +15,16 @@ import android.system.OsConstants
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
-import com.v2ray.ang.contracts.IDialerService
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.OutboundTrafficStat
 import com.v2ray.ang.dto.TrafficTotals
 import com.v2ray.ang.dto.entities.ProfileItem
-import com.v2ray.ang.enums.BrowserDialerMode
 import com.v2ray.ang.extension.delay
-import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
-import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
-import com.v2ray.ang.service.DialerNativeService
-import com.v2ray.ang.service.DialerWebviewService
 import com.v2ray.ang.service.NetworkMonitor
 import com.v2ray.ang.service.TProxyService
 import com.v2ray.ang.ui.hardvpn.data.XrayFailoverConnection
@@ -65,7 +59,6 @@ object CoreServiceManager {
     private val mMsgReceive = ReceiveMessageHandler()
     private var currentConfig: ProfileItem? = null
     private var processFinder: XrayProcessFinder? = null
-    private var browserDialer: IDialerService? = null
     private var networkMonitor: NetworkMonitor? = null
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -216,47 +209,15 @@ object CoreServiceManager {
         }
 
         currentConfig = config
-        var tunFd = vpnInterface?.fd ?: 0
-        val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
-        val dialerAddr = if (dialerMode != null) {
-            "127.0.0.1:${Utils.findRandomFreePort()}"
-        } else {
-            ""
-        }
-        if (SettingsManager.isUsingHevTun()) {
-            tunFd = 0
-        }
-
         NotificationManager.showNotification(currentConfig)
-        if (dialerAddr.isNotNullEmpty()) {
-            CoreNativeManager.reconcileBrowserDialer(dialerAddr)
-        }
-        coreController.startLoop(result.content, tunFd)
+        // The tunnel hands the traffic over to the local proxy, so the core gets no interface.
+        coreController.startLoop(result.content, 0)
 
         if (!isRunning()) {
             error("Core failed to start")
         }
 
-        if (browserDialer != null) {
-            browserDialer!!.stop()
-            browserDialer = null
-        }
-        when (dialerMode) {
-            BrowserDialerMode.OKHTTP -> {
-                browserDialer = DialerNativeService()
-                browserDialer!!.start(service, dialerAddr)
-            }
-
-            BrowserDialerMode.WEBVIEW -> {
-                browserDialer = DialerWebviewService()
-                browserDialer!!.start(service, dialerAddr)
-            }
-
-            else -> {}
-        }
-
         if (!isReload) announceSession(service)
-        NotificationManager.startSpeedNotification()
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
 
@@ -296,13 +257,6 @@ object CoreServiceManager {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
                 }
             }
-        }
-
-        // Close existing browser dialer
-        CoreNativeManager.reconcileBrowserDialer("")
-        if (browserDialer != null) {
-            browserDialer!!.stop()
-            browserDialer = null
         }
 
         MmkvManager.encodeSettings(AppConfig.CACHE_SESSION_STARTED_AT, 0L)
@@ -454,7 +408,7 @@ object CoreServiceManager {
                 if (!isOnline || isReloading) continue
                 if (!moved && isRunning()) {
                     queryAllOutboundTrafficStats()
-                    val sent = if (SettingsManager.isUsingHevTun()) TProxyService.sentBytes() else null
+                    val sent = TProxyService.sentBytes()
                     val totals = trafficTotals()
                     if (!watch.onSample(sent, totals.proxyDown, SystemClock.elapsedRealtime(), totals.directDown)) continue
                 }
@@ -486,7 +440,7 @@ object CoreServiceManager {
         val request = daemonScope.async {
             val answered = listOf(false, true).any { alternative ->
                 isRunning() && try {
-                    coreController.measureDelay(SettingsManager.getDelayTestUrl(alternative)) >= 0L
+                    coreController.measureDelay(if (alternative) AppConfig.DELAY_TEST_URL2 else AppConfig.DELAY_TEST_URL) >= 0L
                 } catch (e: Exception) {
                     LogUtil.w(AppConfig.TAG, "StartCore-Manager: The server in use did not answer", e)
                     false
@@ -589,7 +543,7 @@ object CoreServiceManager {
             var errorStr = ""
 
             try {
-                time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
+                time = coreController.measureDelay(AppConfig.DELAY_TEST_URL)
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
                 errorStr = e.message?.substringAfter("\":").orEmpty()
@@ -597,7 +551,7 @@ object CoreServiceManager {
             if (time == -1L) {
                 ensureActive()
                 try {
-                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
+                    time = coreController.measureDelay(AppConfig.DELAY_TEST_URL2)
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
                     errorStr = e.message?.substringAfter("\":").orEmpty()
@@ -814,13 +768,11 @@ object CoreServiceManager {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
-                    NotificationManager.stopSpeedNotification()
-                }
+                            }
 
                 Intent.ACTION_SCREEN_ON -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen on")
-                    NotificationManager.startSpeedNotification()
-                }
+                            }
             }
         }
     }

@@ -4,12 +4,11 @@ import com.v2ray.ang.ui.hardvpn.ConfigDomain
 import java.util.concurrent.atomic.AtomicLong
 
 /** The section that currently owns the single HardVPN-managed connection. */
-enum class ConnectionOwner { None, Home, Explore, Manual, WireGuard, OpenVpn }
+enum class ConnectionOwner { None, Home, Explore, WireGuard, OpenVpn }
 
 fun ConfigDomain.toOwner(): ConnectionOwner = when (this) {
     ConfigDomain.Home -> ConnectionOwner.Home
     ConfigDomain.Explore -> ConnectionOwner.Explore
-    ConfigDomain.Manual -> ConnectionOwner.Manual
 }
 
 /**
@@ -56,7 +55,4 @@ object HardVpnConnectionCoordinator {
         activeOwner = ConnectionOwner.None
         pendingOwner = ConnectionOwner.None
     }
-
-    /** Owner derived from the domain that the running engine configuration belongs to. */
-    fun ownerFor(domain: ConfigDomain): ConnectionOwner = domain.toOwner()
 }

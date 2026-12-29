@@ -3,10 +3,7 @@ package com.v2ray.ang.ui.hardvpn
 import com.v2ray.ang.ui.hardvpn.data.openvpn.OpenVpnServerUi
 import java.util.Locale
 
-/**
- * The four HardVPN destinations. There is deliberately no Premium destination:
- * Premium is reachable from the gold button on Home only.
- */
+/** The four HardVPN destinations. */
 enum class HardVpnDestination(val title: String) {
     Home("Home"),
     ExploreVpn("ExploreVPN"),
@@ -21,7 +18,6 @@ enum class HardVpnDestination(val title: String) {
 enum class ConfigDomain(val storageTag: String, val displayName: String) {
     Home("home", "Home VPN"),
     Explore("explore", "ExploreVPN"),
-    Manual("manual", "Manual import"),
 }
 
 /** Real engine states; every value is driven by the daemon, never by a timer. */
@@ -67,8 +63,6 @@ data class SourceUi(
     val serverCount: Int,
     val lastUpdatedAt: Long,
     val failedLastRefresh: Boolean,
-    /** Shipped with the app: it can be refreshed but not removed. */
-    val builtIn: Boolean = false,
 )
 
 data class DomainSnapshot(

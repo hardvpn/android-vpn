@@ -105,7 +105,7 @@ internal fun isOpenVpnListOverdue(updatedAt: Long, now: Long, maxAgeMs: Long = B
  */
 class OpenVpnRepository(
     context: Context,
-    val sources: List<OpenVpnSource> = OpenVpnSources.ALL,
+    val sources: List<OpenVpnSource> = BuiltInSources.openVpn,
 ) {
     private val store = WireGuardConfigStore(File(context.applicationContext.filesDir, "openvpn")) {
         AndroidKeystoreKeyProvider.getOrCreateKey()

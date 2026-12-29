@@ -59,7 +59,7 @@ class SwitchPolicyTest {
 
     @Test
     fun anotherServerOfTheSameKindKeepsTheTunnel() {
-        listOf(ConnectionOwner.Home, ConnectionOwner.Explore, ConnectionOwner.Manual).forEach {
+        listOf(ConnectionOwner.Home, ConnectionOwner.Explore).forEach {
             assertTrue(SwitchPolicy.keepsTunnel(it, xrayUp = true, openVpnUp = false))
             assertFalse(SwitchPolicy.keepsTunnel(it, xrayUp = false, openVpnUp = true))
         }

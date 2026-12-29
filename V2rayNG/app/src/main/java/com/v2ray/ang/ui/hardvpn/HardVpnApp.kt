@@ -27,16 +27,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.ui.hardvpn.data.ConnectionOwner
-import com.v2ray.ang.ui.hardvpn.data.DonatedServers
-import com.v2ray.ang.util.Utils
 
 /**
  * HardVPN navigation scaffold.
  *
- * The four bottom-navigation destinations are owned by [HardVpnViewModel.destination]. Picker,
- * source manager, Premium and Sponsors are full-screen overlays with their own back handling, so
+ * The four bottom-navigation destinations are owned by [HardVpnViewModel.destination]. The
+ * server picker and Sponsors are full-screen overlays with their own back handling, so
  * the bottom navigation always shows exactly the four required destinations and nothing else.
  */
 /** How long a temporary in-app feedback banner stays visible before auto-dismissing. */
@@ -92,11 +89,6 @@ fun HardVpnApp(
             kotlinx.coroutines.delay(PING_CHECK_INTERVAL_MS)
         }
     }
-    var addSourceDomain by rememberSaveable { mutableStateOf<ConfigDomain?>(null) }
-    // Home and Explore hold HardVPN's own lists; other links are for development only.
-    fun addSourceTo(domain: ConfigDomain): (() -> Unit)? =
-        if (BuildConfig.DEBUG) ({ addSourceDomain = domain }) else null
-
     BackHandler(enabled = overlay != null) { overlay = null }
 
     fun handleConnectToggle(domain: ConfigDomain) {
@@ -143,35 +135,8 @@ fun HardVpnApp(
                 },
                 onRefresh = { viewModel.refreshDomain(ConfigDomain.Home) },
                 onPing = { viewModel.pingDomain(ConfigDomain.Home) },
-                onManageSources = { overlay = "homeSources" },
-                onAddSource = addSourceTo(ConfigDomain.Home),
                 onBack = { overlay = null },
             )
-
-            "homeSources" -> SourceManagerScreen(
-                domain = ConfigDomain.Home,
-                sources = state.home.sources,
-                refreshing = state.refreshing,
-                onBack = { overlay = "homePicker" },
-                onAddSource = addSourceTo(ConfigDomain.Home),
-                onRefreshAll = { viewModel.refreshDomain(ConfigDomain.Home) },
-                onRefreshSource = { viewModel.refreshSource(ConfigDomain.Home, it) },
-                onRemoveSource = { viewModel.removeSource(ConfigDomain.Home, it) },
-            )
-
-            "exploreSources" -> SourceManagerScreen(
-                domain = ConfigDomain.Explore,
-                sources = state.explore.sources,
-                refreshing = state.refreshing,
-                onBack = { overlay = null },
-                onAddSource = addSourceTo(ConfigDomain.Explore),
-                onRefreshAll = { viewModel.refreshDomain(ConfigDomain.Explore) },
-                onRefreshSource = { viewModel.refreshSource(ConfigDomain.Explore, it) },
-                onRemoveSource = { viewModel.removeSource(ConfigDomain.Explore, it) },
-                onDonate = DonatedServers.formUrl?.let { url -> { Utils.openUri(context, url) } },
-            )
-
-            "premium" -> PremiumScreen(onBack = { overlay = null })
 
             "sponsors" -> SponsorsScreen(onBack = { overlay = null })
 
@@ -181,7 +146,6 @@ fun HardVpnApp(
                     isResumed = isResumed,
                     onToggleConnection = { handleConnectToggle(ConfigDomain.Home) },
                     onAutomaticConnect = { viewModel.connectAutomatically() },
-                    onPremiumClick = { overlay = "premium" },
                     onServerCardClick = { overlay = "homePicker" },
                     onRecentClick = onRecentConnectRequest,
                     onSponsorsClick = { overlay = "sponsors" },
@@ -195,8 +159,6 @@ fun HardVpnApp(
                     onSelect = { viewModel.selectServer(ConfigDomain.Explore, it) },
                     onRefresh = { viewModel.refreshDomain(ConfigDomain.Explore) },
                     onPing = { viewModel.pingDomain(ConfigDomain.Explore) },
-                    onManageSources = { overlay = "exploreSources" },
-                    onAddSource = addSourceTo(ConfigDomain.Explore),
                     onConnectToggle = { handleConnectToggle(ConfigDomain.Explore) },
                     onDestination = { viewModel.onDestinationSelected(it) },
                 )
@@ -280,16 +242,5 @@ fun HardVpnApp(
                 }
             }
         }
-    }
-
-    addSourceDomain?.let { domain ->
-        AddSourceDialog(
-            domain = domain,
-            onDismiss = { addSourceDomain = null },
-            onConfirm = { name, url ->
-                addSourceDomain = null
-                viewModel.addSource(domain, name, url)
-            },
-        )
     }
 }

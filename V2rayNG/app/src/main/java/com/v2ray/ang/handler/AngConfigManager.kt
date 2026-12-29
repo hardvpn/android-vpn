@@ -3,13 +3,9 @@ package com.v2ray.ang.handler
 import android.text.TextUtils
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.SubscriptionUpdateResult
-import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.SubscriptionCache
-import com.v2ray.ang.dto.entities.SubscriptionItem
-import com.v2ray.ang.dto.entities.SubscriptionUsageInfo
 import com.v2ray.ang.enums.EConfigType
-import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.fmt.CustomFmt
 import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.fmt.Hysteria2Fmt
@@ -17,15 +13,12 @@ import com.v2ray.ang.fmt.MasqueFmt
 import com.v2ray.ang.fmt.ShadowsocksFmt
 import com.v2ray.ang.fmt.SocksFmt
 import com.v2ray.ang.fmt.TrojanFmt
-import com.v2ray.ang.fmt.V2rayNFmt
 import com.v2ray.ang.fmt.VlessFmt
 import com.v2ray.ang.fmt.VmessFmt
 import com.v2ray.ang.fmt.WireguardFmt
-import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
-import okhttp3.Headers
 
 object AngConfigManager {
 
@@ -64,38 +57,26 @@ object AngConfigManager {
             if (servers == null) {
                 return 0
             }
-            val subItem = MmkvManager.decodeSubscription(subid)
 
             // Parse all configs first (no I/O during parsing)
             val configs = mutableListOf<ProfileItem>()
-            val v2raynLines = mutableListOf<String>()
 
             servers.lines()
                 .distinct()
                 .reversed()
                 .forEach {
-                    if (it.startsWith(AppConfig.V2RAYNFMTS, ignoreCase = true)) {
-                        v2raynLines.add(it)
-                    } else {
-                        val config = parseConfig(it, subid, subItem)
-                        if (config != null) {
-                            configs.add(config)
-                        }
-                    }
+                    parseConfig(it, subid)?.let(configs::add)
                 }
 
-            val v2raynConfigs = V2rayNFmt.parse(v2raynLines, subid)
-            val allConfigs = v2raynConfigs + configs
-
-            if (allConfigs.isNotEmpty()) {
+            if (configs.isNotEmpty()) {
                 commitProfiles(
-                    configs = allConfigs.map(::ParsedProfile),
+                    configs = configs.map(::ParsedProfile),
                     subid = subid,
                     append = append,
                 )
             }
 
-            return allConfigs.size
+            return configs.size
         } catch (e: ProfileStorageException) {
             throw e
         } catch (e: Exception) {
@@ -234,13 +215,11 @@ object AngConfigManager {
      *
      * @param str The configuration string.
      * @param subid The subscription ID.
-     * @param subItem The subscription item.
      * @return The parsed ProfileItem or null if parsing fails or filtered out.
      */
     private fun parseConfig(
         str: String?,
         subid: String,
-        subItem: SubscriptionItem?
     ): ProfileItem? {
         try {
             if (str == null || TextUtils.isEmpty(str)) {
@@ -255,13 +234,6 @@ object AngConfigManager {
                 return null
             }
 
-            // Apply filter
-            if (subItem?.filter.isNotNullEmpty() && config.remarks.isNotNullEmpty()) {
-                val matched = Regex(pattern = subItem?.filter.orEmpty())
-                    .containsMatchIn(input = config.remarks)
-                if (!matched) return null
-            }
-
             config.subscriptionId = subid
             config.description = generateDescription(config)
 
@@ -272,108 +244,16 @@ object AngConfigManager {
         }
     }
 
-    /**
-     * Updates the configuration via a subscription.
-     *
-     * @param it The subscription item.
-     * @return Subscription update result.
-     */
-    fun updateConfigViaSub(it: SubscriptionCache): SubscriptionUpdateResult {
-        try {
-            // Check if disabled
-            if (!it.subscription.enabled) {
-                return SubscriptionUpdateResult(skipCount = 1)
-            }
-
-            // Validate subscription info
-            if (TextUtils.isEmpty(it.guid)
-                || TextUtils.isEmpty(it.subscription.remarks)
-                || TextUtils.isEmpty(it.subscription.url)
-            ) {
-                return SubscriptionUpdateResult(skipCount = 1)
-            }
-
-            val url = HttpUtil.toIdnUrl(it.subscription.url)
-            if (!Utils.isValidUrl(url)) {
-                return SubscriptionUpdateResult(failureCount = 1)
-            }
-            if (!it.subscription.allowInsecureUrl) {
-                if (!Utils.isValidSubUrl(url)) {
-                    return SubscriptionUpdateResult(failureCount = 1)
-                }
-            }
-            // Subscription URLs are credentials: they are never logged.
-            val userAgent = it.subscription.userAgent
-            val requestHeaders = it.subscription.requestHeaders
-            val proxyUsername = SettingsManager.getSocksUsername()
-            val proxyPassword = SettingsManager.getSocksPassword()
-
-            // Account info (traffic, expiry, support link) the panel sends in the response headers.
-            var usageInfo: SubscriptionUsageInfo? = null
-            val captureUsageInfo: (Headers) -> Unit = { headers ->
-                usageInfo = SubscriptionInfoParser.parse(
-                    userInfo = headers["Subscription-Userinfo"],
-                    profileTitle = headers["Profile-Title"],
-                    supportUrl = headers["Support-Url"],
-                    webPageUrl = headers["Profile-Web-Page-Url"],
-                )
-            }
-
-            var configText = try {
-                val httpPort = SettingsManager.getHttpPort()
-                HttpUtil.getUrlContentWithUserAgent(
-                    UrlContentRequest(
-                        url = url,
-                        userAgent = userAgent,
-                        requestHeaders = requestHeaders,
-                        timeout = 15000,
-                        httpPort = httpPort,
-                        proxyUsername = proxyUsername,
-                        proxyPassword = proxyPassword
-                    ),
-                    captureUsageInfo
-                )
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
-                ""
-            }
-            if (configText.isEmpty()) {
-                configText = try {
-                    HttpUtil.getUrlContentWithUserAgent(
-                        UrlContentRequest(
-                            url = url,
-                            userAgent = userAgent,
-                            requestHeaders = requestHeaders
-                        ),
-                        captureUsageInfo
-                    )
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "Update subscription: Failed to get URL content with user agent", e)
-                    ""
-                }
-            }
-            if (configText.isEmpty()) {
-                return SubscriptionUpdateResult(failureCount = 1)
-            }
-            return replaceConfigsOfSub(it, configText, usageInfo)
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to update config via subscription", e)
-            return SubscriptionUpdateResult(failureCount = 1)
-        }
-    }
-
     /** Replaces the servers of a subscription, but only when [configText] has usable ones. */
     fun replaceConfigsOfSub(
         it: SubscriptionCache,
         configText: String,
-        usageInfo: SubscriptionUsageInfo? = null,
     ): SubscriptionUpdateResult {
         try {
             val count = parseConfigViaSub(configText, it.guid, false)
             if (count > 0) {
                 it.subscription.lastUpdated = System.currentTimeMillis()
                 // Replaced on every successful update so the box disappears if the panel stops sending the headers.
-                it.subscription.usageInfo = usageInfo
                 MmkvManager.encodeSubscription(it.guid, it.subscription)
                 LogUtil.i(AppConfig.TAG, "Subscription updated: $count configs")
                 return SubscriptionUpdateResult(
@@ -398,47 +278,11 @@ object AngConfigManager {
      * @return The number of servers stored.
      */
     fun replaceServersOfSub(subId: String, links: Map<String, String>): Int {
-        val subItem = MmkvManager.decodeSubscription(subId)
         val profiles = links.entries.reversed().mapNotNull { (guid, link) ->
-            parseConfig(link.trim(), subId, subItem)?.let { guid to it }
+            parseConfig(link.trim(), subId)?.let { guid to it }
         }.toMap()
         MmkvManager.saveServerProfiles(profiles, rawConfigs = emptyMap(), subscriptionId = subId, append = false)
         return profiles.size
-    }
-
-    /**
-     * Removes invalid server configurations for a subscription.
-     *
-     * @param subId The subscription ID.
-     */
-    fun removeInvalidServer(subId: String) {
-        val serverList = MmkvManager.decodeServerList(subId)
-        val invalidServers = serverList.filter {
-            val aff = MmkvManager.decodeServerAffiliationInfo(it)
-            aff != null && aff.testDelayMillis < 0L
-        }
-        MmkvManager.removeServers(invalidServers, subId)
-    }
-
-    /**
-     * Sorts servers by test results for a subscription.
-     *
-     * @param subId The subscription ID.
-     */
-    fun sortByTestResultsForSub(subId: String) {
-        val serverList = MmkvManager.decodeServerList(subId)
-        if (serverList.isEmpty()) return
-
-        val sorted = serverList
-            .map { guid ->
-                val delay =
-                    MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L
-                guid to if (delay <= 0L) Long.MAX_VALUE else delay
-            }
-            .sortedBy { it.second }
-            .map { it.first }
-            .toMutableList()
-        MmkvManager.encodeServerList(sorted, subId)
     }
 
     /**

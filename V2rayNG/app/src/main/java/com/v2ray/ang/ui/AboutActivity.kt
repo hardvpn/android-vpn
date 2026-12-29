@@ -16,7 +16,6 @@ import com.v2ray.ang.ui.hardvpn.AboutNavigation
 import com.v2ray.ang.ui.hardvpn.AboutViewModel
 import com.v2ray.ang.ui.hardvpn.HardVpnTheme
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 
 /** About and licences, opened from the HardVPN home screen. */
 class AboutActivity : BaseComponentActivity() {
@@ -49,12 +48,7 @@ class AboutActivity : BaseComponentActivity() {
             state = state,
             onOpenLicense = viewModel::openLicense,
             onOpenVpnSettings = ::openVpnSettings,
-            onOpenWebsite = { Utils.openUri(this, AppConfig.WEBSITE_URL) },
-            onOpenPrivacy = { Utils.openUri(this, AppConfig.PRIVACY_URL) },
-            onOpenSource = { Utils.openUri(this, AppConfig.APP_URL) },
-            onOpenUpstream = { Utils.openUri(this, AppConfig.UPSTREAM_URL) },
             onOpenTranslators = { startActivity(Intent(this, TranslatorsActivity::class.java)) },
-            onOpenUrl = { Utils.openUri(this, it) },
             onClose = { finish() },
         )
     }

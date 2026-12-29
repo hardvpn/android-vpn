@@ -28,25 +28,6 @@ class HttpStatusException(val code: Int) : IOException("Request failed with stat
 object HttpUtil {
 
     /**
-     * Converts the domain part of a URL string to its IDN (Punycode, ASCII Compatible Encoding) format.
-     *
-     * For example, a URL like "https://例子.中国/path" will be converted to "https://xn--fsqu00a.xn--fiqs8s/path".
-     *
-     * @param str The URL string to convert (can contain non-ASCII characters in the domain).
-     * @return The URL string with the domain part converted to ASCII-compatible (Punycode) format.
-     */
-    fun toIdnUrl(str: String): String {
-        val url = URL(str)
-        val host = url.host
-        val asciiHost = IDN.toASCII(url.host, IDN.ALLOW_UNASSIGNED)
-        if (host != asciiHost) {
-            return str.replace(host, asciiHost)
-        } else {
-            return str
-        }
-    }
-
-    /**
      * Converts a Unicode domain name to its IDN (Punycode, ASCII Compatible Encoding) format.
      * If the input is an IP address or already an ASCII domain, returns the original string.
      *

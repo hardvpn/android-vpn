@@ -13,7 +13,6 @@ import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
-import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.Utils
@@ -31,7 +30,6 @@ object MmkvManager {
     private const val ID_SUB = "SUB"
     private const val ID_SETTING = "SETTING"
     private const val KEY_SELECTED_SERVER = "SELECTED_SERVER"
-    private const val KEY_ANG_CONFIGS = "ANG_CONFIGS"
     private const val KEY_SUB_SERVER_PREFIX = "SUB_SERVERS_"
     private const val KEY_SUB_IDS = "SUB_IDS"
 
@@ -140,16 +138,6 @@ object MmkvManager {
     //region Server
 
     /**
-     * Reads the legacy server list from KEY_ANG_CONFIGS for migration.
-     * This method is for migration purposes only.
-     *
-     * @return The JSON string of legacy server list, or null if not exists.
-     */
-    fun readLegacyServerList(): String? {
-        return mainStorage.decodeString(KEY_ANG_CONFIGS)
-    }
-
-    /**
      * Gets the selected server GUID.
      *
      * @return The selected server GUID.
@@ -240,43 +228,6 @@ object MmkvManager {
     }
 
     /**
-     * Encodes the server configuration.
-     *
-     * @param guid The server GUID.
-     * @param config The server configuration.
-     * @return The server GUID.
-     */
-    fun encodeServerConfig(guid: String, config: ProfileItem): String {
-        val key = guid.ifBlank { Utils.getUuid() }
-        withProfileIndexLock {
-            requireStorageWrite(
-                profileFullStorage.encode(key, JsonUtil.toJson(config)),
-                "Failed to save profile payload",
-            )
-
-            // Use default subscription for servers without subscription
-            val subId = getSubscriptionId(config.subscriptionId)
-            val serverList = decodeServerList(subId)
-
-            if (!serverList.contains(key)) {
-                serverList.add(0, key)
-                requireStorageWrite(
-                    persistServerList(serverList, subId),
-                    "Failed to publish profile index",
-                )
-                if (getSelectServer().isNullOrBlank()) {
-                    requireStorageWrite(
-                        mainStorage.encode(KEY_SELECTED_SERVER, key),
-                        "Failed to update selected profile",
-                    )
-                }
-            }
-        }
-
-        return key
-    }
-
-    /**
      * Saves a profile batch before publishing its group index and removing replaced payloads.
      *
      * @param profiles Generated GUIDs and parsed profiles, in insertion order.
@@ -329,10 +280,7 @@ object MmkvManager {
             val serverList = if (append) {
                 decodeServerList(subscriptionId)
             } else {
-                ProfileReplacement.findKeptGroups(
-                    replacedProfiles = replacedServers.associateWith(::decodeServerConfig),
-                    profiles = profiles.values,
-                ).toMutableList()
+                mutableListOf()
             }
             val indexedServers = serverList.toHashSet()
             profiles.keys.forEach { guid ->
@@ -365,33 +313,6 @@ object MmkvManager {
     }
 
     /**
-     * Removes the server configuration.
-     *
-     * @param guid The server GUID.
-     */
-    fun removeServer(guid: String) {
-        if (guid.isBlank()) {
-            return
-        }
-
-        // Get config to determine which subscription to update
-        val config = decodeServerConfig(guid)
-        val subId = getSubscriptionId(config?.subscriptionId)
-
-        // Remove from appropriate server list
-        val serverList = decodeServerList(subId)
-        serverList.remove(guid)
-        encodeServerList(serverList, subId)
-
-        // Clean up storage
-        if (getSelectServer() == guid) {
-            mainStorage.remove(KEY_SELECTED_SERVER)
-        }
-        profileFullStorage.remove(guid)
-        serverAffStorage.remove(guid)
-    }
-
-    /**
      * Removes the server configurations via subscription ID.
      *
      * @param subscriptionId The subscription ID.
@@ -411,31 +332,6 @@ object MmkvManager {
 
         serverList.clear()
         encodeServerList(serverList, subId)
-    }
-
-    /**
-     * Removes multiple server configurations from a subscription.
-     *
-     * @param guids The list of server GUIDs.
-     * @param subscriptionId The subscription ID.
-     */
-    fun removeServers(guids: List<String>, subscriptionId: String) {
-        if (guids.isEmpty()) return
-        val subId = getSubscriptionId(subscriptionId)
-        val serverList = decodeServerList(subId)
-        if (serverList.removeAll(guids)) {
-            encodeServerList(serverList, subId)
-        }
-
-        val selectedServer = getSelectServer()
-        guids.forEach { guid ->
-            if (selectedServer == guid) {
-                mainStorage.remove(KEY_SELECTED_SERVER)
-            }
-            profileFullStorage.remove(guid)
-            serverAffStorage.remove(guid)
-            serverRawStorage.remove(guid)
-        }
     }
 
     /**
@@ -485,34 +381,6 @@ object MmkvManager {
     }
 
     /**
-     * Removes invalid server configurations.
-     *
-     * @param guid The server GUID.
-     * @return The number of server configurations removed.
-     */
-    fun removeInvalidServer(guid: String): Int {
-        var count = 0
-        if (guid.isNotEmpty()) {
-            decodeServerAffiliationInfo(guid)?.let { aff ->
-                if (aff.testDelayMillis < 0L) {
-                    removeServer(guid)
-                    count++
-                }
-            }
-        } else {
-            serverAffStorage.allKeys()?.forEach { key ->
-                decodeServerAffiliationInfo(key)?.let { aff ->
-                    if (aff.testDelayMillis < 0L) {
-                        removeServer(key)
-                        count++
-                    }
-                }
-            }
-        }
-        return count
-    }
-
-    /**
      * Decodes the raw server configuration.
      *
      * @param guid The server GUID.
@@ -528,39 +396,6 @@ object MmkvManager {
 
     private fun getSubscriptionId(subscriptionId: String?): String {
         return subscriptionId?.ifEmpty { DEFAULT_SUBSCRIPTION_ID } ?: DEFAULT_SUBSCRIPTION_ID
-    }
-
-    /**
-     * Initializes the subscription list.
-     */
-    private fun initSubsList() {
-        val subsList = decodeSubsList()
-        if (subsList.isNotEmpty()) {
-            return
-        }
-        subStorage.allKeys()?.forEach { key ->
-            subsList.add(key)
-        }
-        encodeSubsList(subsList)
-    }
-
-    /**
-     * Decodes the subscriptions.
-     *
-     * @return The list of subscriptions.
-     */
-    fun decodeSubscriptions(): List<SubscriptionCache> {
-        initSubsList()
-
-        val subscriptions = mutableListOf<SubscriptionCache>()
-        decodeSubsList().forEach { key ->
-            val json = subStorage.decodeString(key)
-            if (!json.isNullOrBlank()) {
-                val item = JsonUtil.fromJsonSafe(json, SubscriptionItem::class.java) ?: SubscriptionItem()
-                subscriptions.add(SubscriptionCache(key, item))
-            }
-        }
-        return subscriptions
     }
 
     /**

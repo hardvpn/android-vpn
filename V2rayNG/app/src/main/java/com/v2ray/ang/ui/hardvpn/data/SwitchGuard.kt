@@ -62,7 +62,6 @@ class SwitchGuard(private val context: Context) {
     }
 
     private suspend fun interfaceOfXray(): ParcelFileDescriptor? {
-        if (!TunnelInterface.isShareable()) return null
         val service = Connection()
         val intent = Intent(context, CoreVpnService::class.java).setAction(TunnelInterface.ACTION_BIND)
         return try {

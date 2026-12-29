@@ -25,33 +25,6 @@
 
     <!-- Preferences -->
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    <string name="toast_warning_pref_proxysharing_short">اشتراک‌گذاری در شبکه محلی فعال شد؛ مطمئن شوید در یک شبکه امن هستید.</string>
-
-
-
-
-
-
-
-
     <!-- AboutActivity -->
     <string name="title_privacy_policy">حریم خصوصی</string>
     <string name="title_about">درباره</string>
@@ -59,32 +32,14 @@
     <string name="title_oss_license">مجوز های منبع باز</string>
     <string name="title_translators">مترجمان</string>
 
-
-
-
     <string name="title_service_restart">راه‌اندازی مجدد خدمات</string>
     <string name="title_real_ping_all_server">آزمایش تأخیر واقعی</string>
-
 
     <!-- RoutingSettingActivity -->
 
     <string name="connection_running_task_left">آزمایش‌های در حال اجرا: %s</string>
 
-
-
-
-
     <!-- BackupActivity -->
-
-
-
-
-
-
-
-
-
-
 
     <string name="toast_permission_denied_for">مجوز %1$s داده نشد</string>
     <string name="acc_start">شروع سرویس</string>

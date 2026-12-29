@@ -2,50 +2,11 @@ package com.v2ray.ang.util
 
 import android.util.Log
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.handler.MmkvManager
-import java.util.Locale
+import com.v2ray.ang.BuildConfig
 
 object LogUtil {
 
-    private const val DEFAULT_LEVEL = "warning"
-    private const val CACHE_UNSET = Int.MIN_VALUE
-
-    @Volatile
-    private var cachedMinPriority: Int = CACHE_UNSET
-
-    private fun parsePriority(level: String?): Int {
-        return when ((level ?: DEFAULT_LEVEL).lowercase(Locale.US)) {
-            "verbose" -> Log.VERBOSE
-            "debug" -> Log.DEBUG
-            "info" -> Log.INFO
-            "warn", "warning" -> Log.WARN
-            "error" -> Log.ERROR
-            "none", "off" -> Int.MAX_VALUE
-            else -> Log.WARN
-        }
-    }
-
-    private fun minPriority(): Int {
-        val cached = cachedMinPriority
-        if (cached != CACHE_UNSET) {
-            return cached
-        }
-
-        return synchronized(this) {
-            val current = cachedMinPriority
-            if (current != CACHE_UNSET) {
-                current
-            } else {
-                parsePriority(MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL, DEFAULT_LEVEL)).also {
-                    cachedMinPriority = it
-                }
-            }
-        }
-    }
-
-    private fun isEnabled(priority: Int): Boolean {
-        return priority >= minPriority()
-    }
+    private val ENABLED = BuildConfig.DEBUG || BuildConfig.TEST_LOG
 
     /**
      * The single Logcat funnel. Throwable output is redacted centrally here:
@@ -55,7 +16,8 @@ object LogUtil {
      * sanitized message instead — every LogUtil caller inherits the policy.
      */
     private fun log(priority: Int, tag: String, message: String, throwable: Throwable? = null) {
-        if (!isEnabled(priority)) return
+        // Published builds write nothing to the system log, which a computer connected to the phone can read.
+        if (!ENABLED || priority < Log.WARN) return
 
         val line = if (throwable == null) {
             message

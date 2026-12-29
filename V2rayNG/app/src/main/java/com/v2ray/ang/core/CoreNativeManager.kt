@@ -1,6 +1,7 @@
 package com.v2ray.ang.core
 
 import android.content.Context
+import android.util.Base64
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.LogUtil
@@ -9,6 +10,7 @@ import go.Seq
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -32,8 +34,12 @@ object CoreNativeManager {
             try {
                 Seq.setContext(context?.applicationContext)
                 val assetPath = Utils.userAssetPath(context)
-                val deviceId = Utils.getDeviceIdForXUDPBaseKey()
-                Libv2ray.initCoreEnv(assetPath, deviceId)
+                // The core tells UDP sessions apart with this key. New for every process, so it identifies no phone.
+                val xudpKey = Base64.encodeToString(
+                    ByteArray(32).also { SecureRandom().nextBytes(it) },
+                    Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE,
+                )
+                Libv2ray.initCoreEnv(assetPath, xudpKey)
                 storeLibVersion()
                 LogUtil.i(AppConfig.TAG, "V2Ray core environment initialized successfully")
             } catch (e: Exception) {
@@ -45,16 +51,6 @@ object CoreNativeManager {
             LogUtil.d(AppConfig.TAG, "V2Ray core environment already initialized, skipping")
         }
     }
-
-    fun reconcileBrowserDialer(dialerAddr: String) {
-        try {
-            Libv2ray.reconcileBrowserDialer(dialerAddr)
-            LogUtil.i(AppConfig.TAG, "Browser dialer reconciled successfully")
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to reconcile browser dialer", e)
-        }
-    }
-
 
     /**
      * Version of the core, or null until a core process has started once.

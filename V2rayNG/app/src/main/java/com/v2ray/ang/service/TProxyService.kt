@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.contracts.Tun2SocksControl
-import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import java.io.File
@@ -52,18 +51,15 @@ class TProxyService(
      * Starts the tun2socks process with the appropriate parameters.
      */
     override fun startTun2Socks() {
-//        LogUtil.i(AppConfig.TAG, "Starting HevSocks5Tunnel via JNI")
 
         val configContent = buildConfig()
         val configFile = File(context.filesDir, "hev-socks5-tunnel.yaml").apply {
             writeText(configContent)
         }
-//        LogUtil.i(AppConfig.TAG, "Config file created: ${configFile.absolutePath}")
         // The tunnel config carries local/remote addresses: log only its size.
         LogUtil.d(AppConfig.TAG, "HevSocks5Tunnel config written (${configContent.length} chars)")
 
         try {
-//            LogUtil.i(AppConfig.TAG, "TProxyStartService...")
             TProxyStartService(configFile.absolutePath, vpnInterface.fd)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "HevSocks5Tunnel exception", e)
@@ -71,23 +67,17 @@ class TProxyService(
     }
 
     private fun buildConfig(): String {
-        val socksPort = SettingsManager.getSocksPort()
         val socksUsername = SettingsManager.getSocksUsername()
         val socksPassword = SettingsManager.getSocksPassword()
-        val vpnConfig = SettingsManager.getCurrentVpnInterfaceAddressConfig()
         val escapedSocksUsername = socksUsername?.replace("'", "''")
         val escapedSocksPassword = socksPassword?.replace("'", "''")
         return buildString {
             appendLine("tunnel:")
-            appendLine("  mtu: ${SettingsManager.getVpnMtu()}")
-            appendLine("  ipv4: ${vpnConfig.ipv4Client}")
-
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED)) {
-                appendLine("  ipv6: '${vpnConfig.ipv6Client}'")
-            }
+            appendLine("  mtu: ${AppConfig.VPN_MTU}")
+            appendLine("  ipv4: ${AppConfig.VPN_ADDRESS}")
 
             appendLine("socks5:")
-            appendLine("  port: ${socksPort}")
+            appendLine("  port: ${AppConfig.PORT_SOCKS}")
             appendLine("  address: ${AppConfig.LOOPBACK}")
             appendLine("  udp: 'udp'")
             if (escapedSocksUsername != null && escapedSocksPassword != null) {
@@ -95,18 +85,10 @@ class TProxyService(
                 appendLine("  password: '${escapedSocksPassword}'")
             }
 
-            // Read-write timeout settings
-            val timeoutSetting = MmkvManager.decodeSettingsString(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT) ?: AppConfig.HEVTUN_RW_TIMEOUT
-            val parts = timeoutSetting.split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val tcpTimeout = parts.getOrNull(0)?.toIntOrNull() ?: 300
-            val udpTimeout = parts.getOrNull(1)?.toIntOrNull() ?: 60
-
             appendLine("misc:")
-            appendLine("  tcp-read-write-timeout: ${tcpTimeout * 1000}")
-            appendLine("  udp-read-write-timeout: ${udpTimeout * 1000}")
-            appendLine("  log-level: ${MmkvManager.decodeSettingsString(AppConfig.PREF_HEV_TUNNEL_LOGLEVEL, AppConfig.DEFAULT_HEV_TUNNEL_LOGLEVEL)}")
+            appendLine("  tcp-read-write-timeout: ${AppConfig.HEVTUN_TCP_TIMEOUT_MS}")
+            appendLine("  udp-read-write-timeout: ${AppConfig.HEVTUN_UDP_TIMEOUT_MS}")
+            appendLine("  log-level: ${AppConfig.DEFAULT_HEV_TUNNEL_LOGLEVEL}")
         }
     }
 

@@ -115,7 +115,6 @@ class SwitchGuardService : VpnService() {
          * it has ended. Null when the engine has to open its own. Not for the main thread.
          */
         fun take(): ParcelFileDescriptor? {
-            if (!TunnelInterface.isShareable()) return null
             // Bound when the screen opens, so it is missing only for a tap right after that.
             val deadline = SystemClock.elapsedRealtime() + SERVICE_LIMIT_MS
             while (instance == null && SystemClock.elapsedRealtime() < deadline) Thread.sleep(STEP_MS)

@@ -16,7 +16,6 @@ import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.NotificationManager
-import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.LogUtil
 import java.lang.ref.SoftReference
@@ -52,7 +51,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         if (intent?.action == TunnelInterface.ACTION_BIND) handOver else super.onBind(intent)
 
     private val handOver = TunnelInterface.HandOver {
-        if (isRunning && ::mInterface.isInitialized && TunnelInterface.isShareable()) mInterface.dup() else null
+        if (isRunning && ::mInterface.isInitialized) mInterface.dup() else null
     }
 
 //    override fun onLowMemory() {
@@ -166,7 +165,7 @@ class CoreVpnService : VpnService(), ServiceControl {
      */
     private fun configureVpnService(lender: IBinder?): Boolean {
         // Every interface of this app that can be handed over has the same settings.
-        val lent = lender?.takeIf { TunnelInterface.isShareable() }?.let(TunnelInterface::takeFrom)
+        val lent = lender?.let(TunnelInterface::takeFrom)
         val next = lent ?: TunnelInterface.establish(Builder())
         if (next == null) {
             stopAllService()
@@ -191,17 +190,12 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Starts the tun2socks process with the appropriate parameters.
      */
     private fun runTun2socks() {
-        if (SettingsManager.isUsingHevTun()) {
-            tun2SocksService = TProxyService(
-                context = applicationContext,
-                vpnInterface = mInterface,
-                isRunningProvider = { isRunning },
-                restartCallback = { runTun2socks() }
-            )
-        } else {
-            tun2SocksService = null
-        }
-
+        tun2SocksService = TProxyService(
+            context = applicationContext,
+            vpnInterface = mInterface,
+            isRunningProvider = { isRunning },
+            restartCallback = { runTun2socks() }
+        )
         tun2SocksService?.startTun2Socks()
     }
 

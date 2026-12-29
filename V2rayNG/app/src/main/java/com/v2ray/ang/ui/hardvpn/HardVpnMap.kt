@@ -653,7 +653,7 @@ fun MarkerLabel(text: String, theme: MapTheme) {
 
 /** Logo at the start and one action at the end; shared by the map pages. */
 @Composable
-fun BrandHeader(accent: Color, action: @Composable () -> Unit) {
+fun BrandHeader(accent: Color, action: @Composable () -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,

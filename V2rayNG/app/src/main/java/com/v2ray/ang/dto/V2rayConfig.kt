@@ -16,10 +16,7 @@ data class V2rayConfig(
     val api: Any? = null,
     val transport: Any? = null,
     val reverse: Any? = null,
-    var fakedns: Any? = null,
     val browserForwarder: Any? = null,
-    var observatory: Any? = null,
-    var burstObservatory: Any? = null
 ) {
 
     data class LogBean(
@@ -376,7 +373,6 @@ data class V2rayConfig(
         var domainStrategy: String,
         var domainMatcher: String? = null,
         var rules: ArrayList<RulesBean>,
-        var balancers: List<BalancerBean>? = null
     ) {
 
         data class RulesBean(
@@ -385,7 +381,6 @@ data class V2rayConfig(
             var domain: List<String>? = null,
             var process: List<String>? = null,
             var outboundTag: String? = null,
-            var balancerTag: String? = null,
             var port: String? = null,
             val sourcePort: String? = null,
             val network: String? = null,
@@ -397,31 +392,6 @@ data class V2rayConfig(
             val domainMatcher: String? = null
         )
 
-        data class BalancerBean(
-            val tag: String,
-            val selector: List<String>,
-            val fallbackTag: String? = null,
-            val strategy: StrategyObject? = null
-        )
-
-        data class StrategyObject(
-            val type: String = "random", // "random" | "roundRobin" | "leastPing" | "leastLoad"
-            val settings: StrategySettingsObject? = null
-        )
-
-        data class StrategySettingsObject(
-            val expected: Int? = null,
-            val maxRTT: String? = null,
-            val tolerance: Double? = null,
-            val baselines: List<String>? = null,
-            val costs: List<CostObject>? = null
-        )
-
-        data class CostObject(
-            val regexp: Boolean = false,
-            val match: String,
-            val value: Double
-        )
     }
 
     data class PolicyBean(
@@ -438,32 +408,6 @@ data class V2rayConfig(
             var bufferSize: Int? = null
         )
     }
-
-    data class ObservatoryObject(
-        val subjectSelector: List<String>,
-        val probeUrl: String,
-        val probeInterval: String,
-        val enableConcurrency: Boolean = false
-    )
-
-    data class BurstObservatoryObject(
-        val subjectSelector: List<String>,
-        val pingConfig: PingConfigObject
-    ) {
-        data class PingConfigObject(
-            val destination: String,
-            val connectivity: String? = null,
-            val httpMethod: String? = null,
-            val interval: String,
-            val sampling: Int,
-            val timeout: String? = null
-        )
-    }
-
-    data class FakednsBean(
-        var ipPool: String = "198.18.0.0/15",
-        var poolSize: Int = 10000
-    ) // roughly 10 times smaller than total ip pool
 
     fun getProxyOutbound(): OutboundBean? {
         outbounds.forEach { outbound ->

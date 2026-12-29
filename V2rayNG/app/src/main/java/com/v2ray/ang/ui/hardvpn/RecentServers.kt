@@ -59,7 +59,7 @@ fun currentHomeServer(state: HardVpnUiState): HomeServer? {
             (state.openVpn.servers.firstOrNull { it.id == attempt.id } ?: bestOpenVpnServer(state.openVpn))
                 ?.let { return HomeServer(RecentKind.OpenVpn, it.id, it.name, it.countryCode) }
 
-        ConnectionOwner.Manual, ConnectionOwner.None, null -> Unit
+        ConnectionOwner.None, null -> Unit
     }
     state.wireGuard.activeProfileId?.let { id ->
         val name = state.wireGuard.profiles.firstOrNull { it.id == id }?.name.orEmpty()

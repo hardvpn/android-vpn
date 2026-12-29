@@ -59,8 +59,6 @@ class HardVpnModelTest {
     fun owner_mapping_for_all_domains() {
         assertEquals(ConnectionOwner.Home, ConfigDomain.Home.toOwner())
         assertEquals(ConnectionOwner.Explore, ConfigDomain.Explore.toOwner())
-        assertEquals(ConnectionOwner.Manual, ConfigDomain.Manual.toOwner())
-        assertEquals(ConnectionOwner.Home, HardVpnConnectionCoordinator.ownerFor(ConfigDomain.Home))
     }
 
     @Test

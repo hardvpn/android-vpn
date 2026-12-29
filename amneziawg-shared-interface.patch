@@ -104,7 +104,7 @@ index 2bb8026a..f45f225a 100644
       * Callback for {@link GoBackend} that is invoked when {@link VpnService} is started by the
       * system's Always-On VPN mode.
 diff --git a/tunnel/tools/libwg-go/api-android.go b/tunnel/tools/libwg-go/api-android.go
-index 3af343d1..945697c2 100644
+index 3af343d1..c20caf03 100644
 --- a/tunnel/tools/libwg-go/api-android.go
 +++ b/tunnel/tools/libwg-go/api-android.go
 @@ -10,14 +10,18 @@ package main
@@ -126,10 +126,16 @@ index 3af343d1..945697c2 100644
  	"unsafe"
  
  	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
-@@ -72,8 +76,335 @@ func init() {
+@@ -72,13 +76,337 @@ func init() {
  	}()
  }
  
+-//export awgTurnOn
+-func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
+-	tag := cstring("AmneziaWG/" + interfaceName)
+-	logger := &device.Logger{
+-		Verbosef: AndroidLogger{level: C.ANDROID_LOG_DEBUG, tag: tag}.Printf,
+-		Errorf:   AndroidLogger{level: C.ANDROID_LOG_ERROR, tag: tag}.Printf,
 +// sharedTun lets a tunnel use a VPN interface that was opened for another one, because Android sends
 +// traffic past the VPN for a moment whenever an interface is replaced. IPv4 packets are rewritten
 +// between the address of the interface and the one the server assigned; the same is done for DNS.
@@ -380,7 +386,7 @@ index 3af343d1..945697c2 100644
 +	next := binary.BigEndian.Uint32(p.payload[4:]) + uint32(max(0, len(p.payload)-int(p.payload[12]>>4)*4))
 +	if p.payload[13]&0x03 != 0 {
 +		next++
-+	}
+ 	}
 +	copy(answer.payload[4:], p.payload[8:12])
 +	binary.BigEndian.PutUint32(answer.payload[8:], next)
 +	answer.payload[12] = 5 << 4
@@ -457,13 +463,14 @@ index 3af343d1..945697c2 100644
 +	}
 +}
 +
- //export awgTurnOn
--func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
++//export awgTurnOn
 +func awgTurnOn(interfaceName string, tunFd int32, settings string, mapping string) int32 {
- 	tag := cstring("AmneziaWG/" + interfaceName)
- 	logger := &device.Logger{
- 		Verbosef: AndroidLogger{level: C.ANDROID_LOG_DEBUG, tag: tag}.Printf,
-@@ -86,6 +417,12 @@ func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
++	// Its lines name the server and the peers, and anyone with the phone and a computer can read the system log.
++	logger := &device.Logger{Verbosef: device.DiscardLogf, Errorf: device.DiscardLogf}
+ 
+ 	tun, name, err := tun.CreateUnmonitoredTUNFromFD(int(tunFd))
+ 	if err != nil {
+@@ -86,6 +414,12 @@ func awgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
  		logger.Errorf("CreateUnmonitoredTUNFromFD: %v", err)
  		return -1
  	}

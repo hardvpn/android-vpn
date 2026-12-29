@@ -48,7 +48,7 @@ class SwitchPolicy {
          * would let traffic pass outside the VPN until the next tunnel is up.
          */
         fun keepsTunnel(next: ConnectionOwner, xrayUp: Boolean, openVpnUp: Boolean): Boolean = when (next) {
-            ConnectionOwner.Home, ConnectionOwner.Explore, ConnectionOwner.Manual -> xrayUp
+            ConnectionOwner.Home, ConnectionOwner.Explore -> xrayUp
             ConnectionOwner.OpenVpn -> openVpnUp
             // Automatic selection decides later and stops the tunnel itself where that is needed.
             ConnectionOwner.None -> xrayUp || openVpnUp

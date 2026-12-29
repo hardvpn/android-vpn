@@ -4,16 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.provider.Settings
 import android.util.Base64
 import android.util.Patterns
 import android.webkit.URLUtil
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.AppConfig.LOOPBACK
-import java.io.IOException
-import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -105,49 +101,6 @@ object Utils {
     }
 
     /**
-     * Check if a string is a valid IP address.
-     *
-     * @param value The string to check.
-     * @return True if the string is a valid IP address, false otherwise.
-     */
-    fun isIpAddress(value: String?): Boolean {
-        if (value.isNullOrEmpty()) return false
-
-        try {
-            var addr = value.trim()
-            if (addr.isEmpty()) return false
-
-            //CIDR
-            if (addr.contains("/")) {
-                val arr = addr.split("/")
-                if (arr.size == 2 && arr[1].toIntOrNull() != null && arr[1].toInt() > -1) {
-                    addr = arr[0]
-                }
-            }
-
-            // Handle IPv4-mapped IPv6 addresses
-            if (addr.startsWith("::ffff:") && '.' in addr) {
-                addr = addr.drop(7)
-            } else if (addr.startsWith("[::ffff:") && '.' in addr) {
-                addr = addr.drop(8).replace("]", "")
-            }
-
-            val octets = addr.split('.')
-            if (octets.size == 4) {
-                if (octets[3].contains(":")) {
-                    addr = addr.substring(0, addr.indexOf(":"))
-                }
-                return isIpv4Address(addr)
-            }
-
-            return isIpv6Address(addr)
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to validate IP address", e)
-            return false
-        }
-    }
-
-    /**
      * Check if a string is a pure IP address (IPv4 or IPv6).
      *
      * @param value The string to check.
@@ -196,19 +149,6 @@ object Utils {
             addr = addr.substring(1, closingBracket)
         }
         return IPV6_REGEX.matches(addr)
-    }
-
-    /**
-     * Check if a string is a CoreDNS address.
-     *
-     * @param s The string to check.
-     * @return True if the string is a CoreDNS address, false otherwise.
-     */
-    fun isCoreDNSAddress(s: String): Boolean {
-        return s.startsWith("https") ||
-                s.startsWith("tcp") ||
-                s.startsWith("quic") ||
-                s == "localhost"
     }
 
     /**
@@ -334,21 +274,6 @@ object Utils {
     }
 
     /**
-     * Get the device ID for XUDP base key.
-     *
-     * @return The device ID for XUDP base key.
-     */
-    fun getDeviceIdForXUDPBaseKey(): String {
-        return try {
-            val androidId = Settings.Secure.ANDROID_ID.toByteArray(Charsets.UTF_8)
-            Base64.encodeToString(androidId.copyOf(32), Base64.NO_PADDING.or(Base64.URL_SAFE))
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to generate device ID", e)
-            ""
-        }
-    }
-
-    /**
      * Get the IPv6 address in a formatted string.
      *
      * @param address The IPv6 address.
@@ -373,44 +298,6 @@ object Utils {
     fun fixIllegalUrl(str: String): String {
         return str.replace(" ", "%20")
             .replace("|", "%7C")
-    }
-
-    /**
-     * Find a random free port.
-     *
-     * @return A random free port.
-     * @throws IOException If no free port is found.
-     */
-    fun findRandomFreePort(): Int {
-        return ServerSocket(0).use { it.localPort }
-    }
-
-    /**
-     * Check if a string is a valid subscription URL.
-     *
-     * @param value The string to check.
-     * @return True if the string is a valid subscription URL, false otherwise.
-     */
-    fun isValidSubUrl(value: String?): Boolean {
-        if (value.isNullOrEmpty()) return false
-
-        try {
-            if (URLUtil.isHttpsUrl(value)) return true
-            if (URLUtil.isHttpUrl(value)) {
-                if (value.contains(LOOPBACK)) return true
-
-                //Check private ip address
-                val uri = URI(fixIllegalUrl(value))
-                if (isIpAddress(uri.host)) {
-                    AppConfig.PRIVATE_IP_LIST.forEach {
-                        if (isIpInCidr(uri.host, it)) return true
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to validate subscription URL", e)
-        }
-        return false
     }
 
     /**

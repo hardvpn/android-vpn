@@ -35,6 +35,7 @@ import com.v2ray.ang.dto.TranslatorsParser
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
 import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+import com.v2ray.ang.ui.hardvpn.rememberLinkOpener
 import com.v2ray.ang.util.Utils
 
 class TranslatorsActivity : BaseComponentActivity() {
@@ -115,7 +116,7 @@ private fun TranslationCreditCard(credit: TranslatorsCredit) {
 
 @Composable
 private fun ContributorRow(displayName: String, linkUrl: String?) {
-    val context = LocalContext.current
+    val openLink = rememberLinkOpener()
     val isLink = linkUrl != null
 
     Row(
@@ -124,7 +125,7 @@ private fun ContributorRow(displayName: String, linkUrl: String?) {
             .then(
                 if (isLink) {
                     Modifier.clickable(role = Role.Button) {
-                        Utils.openUri(context, linkUrl)
+                        openLink(linkUrl)
                     }
                 } else {
                     Modifier

@@ -32,13 +32,11 @@ class XrayFailoverConnection(
 
     override fun currentId(): String? = MmkvManager.getSelectServer()
 
-    /** Servers of the app's own lists. A server the user added by hand is never replaced. */
-    override suspend fun servers(): List<ServerFailover.Candidate> {
-        if (repository.domainOfProfile(currentId()) == ConfigDomain.Manual) return emptyList()
-        return listOf(ConfigDomain.Home, ConfigDomain.Explore)
+    /** Servers of the app's own lists. */
+    override suspend fun servers(): List<ServerFailover.Candidate> =
+        ConfigDomain.entries
             .flatMap { repository.load(it).servers }
             .map { ServerFailover.Candidate(it.guid, it.pingMs) }
-    }
 
     override suspend fun test(ids: List<String>): Map<String, Long> {
         val delays = ServerTestService.test(context, ids)
@@ -71,7 +69,6 @@ class XrayFailoverConnection(
             val kind = when (domain) {
                 ConfigDomain.Home -> RecentKind.Home
                 ConfigDomain.Explore -> RecentKind.Explore
-                ConfigDomain.Manual -> return
             }
             // The screen that lists the last servers may be closed.
             val entry = RecentEntry(kind, guid, repository.activeServerLabel())

@@ -26,21 +26,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
-import com.v2ray.ang.util.Utils
 
 private class TermsSection(@StringRes val title: Int, @StringRes val body: Int)
 
 private val TERMS = listOf(
     TermsSection(R.string.hv_terms_service_title, R.string.hv_terms_service_body),
     TermsSection(R.string.hv_terms_use_title, R.string.hv_terms_use_body),
+    TermsSection(R.string.hv_terms_logs_title, R.string.hv_terms_logs_body),
+    TermsSection(R.string.hv_terms_law_title, R.string.hv_terms_law_body),
     TermsSection(R.string.hv_terms_liability_title, R.string.hv_terms_liability_body),
     TermsSection(R.string.hv_terms_license_title, R.string.hv_terms_license_body),
     TermsSection(R.string.hv_terms_changes_title, R.string.hv_terms_changes_body),
@@ -123,11 +122,12 @@ private fun WelcomePage(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val context = LocalContext.current
+                val openLink = rememberLinkOpener()
+                val privacyUrl = stringResource(R.string.hv_url_privacy)
                 Text(
                     text = stringResource(R.string.title_privacy_policy),
                     modifier = Modifier
-                        .clickable(role = Role.Button) { Utils.openUri(context, AppConfig.PRIVACY_URL) }
+                        .clickable(role = Role.Button) { openLink(privacyUrl) }
                         .heightIn(min = 48.dp)
                         .wrapContentHeight(),
                     color = Color.White,

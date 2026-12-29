@@ -89,7 +89,6 @@ data class HardVpnUiState(
     val explore: DomainSnapshot = DomainSnapshot(),
     val selectedHome: String? = null,
     val selectedExplore: String? = null,
-    val selectedManual: String? = null,
     val autoSelect: Boolean = false,
     val activeDomain: ConfigDomain = ConfigDomain.Home,
     val activeServerName: String = "",
@@ -154,7 +153,6 @@ data class HardVpnUiState(
     fun serversOf(domain: ConfigDomain): List<SafeServer> = when (domain) {
         ConfigDomain.Home -> home.servers
         ConfigDomain.Explore -> explore.servers
-        ConfigDomain.Manual -> emptyList()
     }
 
     /** WireGuard and OpenVPN run in this process, so Xray daemon reports do not describe them. */
@@ -791,11 +789,11 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         } else if (repository.isAutoSelect(domain)) null else withContext(Dispatchers.IO) {
             repository.selectedServer(domain)?.let { return@withContext it }
             // Loading moves a selection whose id changed with the last list update.
-            val servers = if (domain == ConfigDomain.Manual) repository.loadManual() else repository.load(domain).servers
+            val servers = repository.load(domain).servers
             val guid = repository.selectedGuid(domain)
             servers.firstOrNull { it.guid == guid }
         }
-        val chosen = if (selected != null || serverId != null || domain == ConfigDomain.Manual) selected else {
+        val chosen = if (selected != null || serverId != null) selected else {
             // Nothing selected, or that server is gone: the best one is used without asking.
             // Shown as Connecting, because testing can take seconds and must be cancellable.
             _uiState.value = _uiState.value.copy(phase = ConnectionPhase.Connecting, statusMessage = null)
@@ -818,7 +816,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             else HardVpnConnectionCoordinator.markIdle()
             showBanner(
                 when {
-                    domain == ConfigDomain.Manual -> localized(R.string.hardvpn_msg_select_manual)
                     repository.eligibleServers(domain).isEmpty() -> localized(R.string.hardvpn_msg_no_servers_yet)
                     else -> localized(R.string.hardvpn_msg_auto_no_answer)
                 },
@@ -832,8 +829,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         pendingRecent = when (domain) {
             ConfigDomain.Home -> RecentKind.Home
             ConfigDomain.Explore -> RecentKind.Explore
-            ConfigDomain.Manual -> null
-        }?.let { RecentEntry(it, chosen.guid, chosen.displayName) }
+        }.let { RecentEntry(it, chosen.guid, chosen.displayName) }
         return true
     }
 
@@ -1588,7 +1584,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value = _uiState.value.copy(
             selectedHome = repository.selectedGuid(ConfigDomain.Home),
             selectedExplore = repository.selectedGuid(ConfigDomain.Explore),
-            selectedManual = repository.selectedGuid(ConfigDomain.Manual),
             autoSelect = repository.isAutoSelect(ConfigDomain.Home),
             activeDomain = repository.activeDomain(),
             recents = repository.recentServers(),
@@ -1604,7 +1599,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value = when (domain) {
             ConfigDomain.Home -> _uiState.value.copy(homeLoading = true)
             ConfigDomain.Explore -> _uiState.value.copy(exploreLoading = true)
-            ConfigDomain.Manual -> _uiState.value
         }
         viewModelScope.launch {
             val snapshot = repository.load(domain)
@@ -1619,7 +1613,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                     selectedExplore = repository.selectedGuid(domain),
                     exploreLoading = false,
                 )
-                ConfigDomain.Manual -> _uiState.value
             }
         }
     }
@@ -1640,7 +1633,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             activeSourceLabel = when (domain) {
                 ConfigDomain.Home -> localized(R.string.hardvpn_msg_label_home)
                 ConfigDomain.Explore -> "ExploreVPN"
-                ConfigDomain.Manual -> localized(R.string.hardvpn_msg_label_manual)
             },
         )
     }
@@ -1700,7 +1692,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value = _uiState.value.copy(
             selectedHome = repository.selectedGuid(ConfigDomain.Home),
             selectedExplore = repository.selectedGuid(ConfigDomain.Explore),
-            selectedManual = repository.selectedGuid(ConfigDomain.Manual),
             autoSelect = repository.isAutoSelect(ConfigDomain.Home),
         )
         refreshActiveServer()
@@ -1750,63 +1741,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 isError = report.nothingConfigured || (report.updatedSources == 0 && report.failedSources > 0),
             )
         }
-    }
-
-    /** Refreshes one source of [domain]; other sources keep their last-known-good data. */
-    fun refreshSource(domain: ConfigDomain, sourceId: String) {
-        if (_uiState.value.refreshing) return
-        stopPing()
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(refreshing = true)
-            val report = repository.refresh(domain, sourceId, updateRoute())
-            _uiState.value = _uiState.value.copy(refreshing = false)
-            refreshAll()
-            showBanner(
-                when {
-                    report.updatedSources == 0 && report.failedSources > 0 ->
-                        localized(R.string.hardvpn_msg_refresh_failed)
-
-                    report.failedSources > 0 ->
-                        localized(R.string.hardvpn_msg_sources_partly_updated, report.updatedSources, report.failedSources)
-
-                    else -> localized(R.string.hardvpn_msg_sources_updated, report.updatedSources)
-                },
-                isError = report.updatedSources == 0 && report.failedSources > 0,
-            )
-        }
-    }
-
-    fun addSource(domain: ConfigDomain, name: String, url: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(refreshing = true)
-            when (val result = repository.addSource(domain, name, url)) {
-                is HardVpnRepository.AddSourceResult.Rejected -> {
-                    _uiState.value = _uiState.value.copy(refreshing = false)
-                    showBanner(result.reason, isError = true)
-                }
-
-                is HardVpnRepository.AddSourceResult.Added -> {
-                    _uiState.value = _uiState.value.copy(refreshing = false)
-                    refreshAll()
-                    val count = repository.load(domain).sources
-                        .firstOrNull { it.id == result.sourceId }?.serverCount ?: 0
-                    showBanner(
-                        if (count > 0) {
-                            localized(R.string.hardvpn_msg_source_added, count)
-                        } else {
-                            localized(R.string.hardvpn_msg_source_empty)
-                        },
-                        isError = count == 0,
-                    )
-                }
-            }
-        }
-    }
-
-    fun removeSource(domain: ConfigDomain, sourceId: String) {
-        repository.removeSource(domain, sourceId)
-        refreshAll()
-        showBanner(localized(R.string.hardvpn_msg_source_removed))
     }
 
     // ------------------------------------------------------------------

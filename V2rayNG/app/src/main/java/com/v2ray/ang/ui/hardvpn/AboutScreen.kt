@@ -49,14 +49,12 @@ fun AboutNavigation(
     state: AboutUiState,
     onOpenLicense: (LicenseEntry) -> Unit,
     onOpenVpnSettings: () -> Unit,
-    onOpenWebsite: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onOpenSource: () -> Unit,
-    onOpenUpstream: () -> Unit,
     onOpenTranslators: () -> Unit,
-    onOpenUrl: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val openLink = rememberLinkOpener()
+    val privacyUrl = stringResource(R.string.hv_url_privacy)
+
     /** One of the page constants, or the id of the licence being read. */
     var page by rememberSaveable { mutableStateOf(PAGE_ABOUT) }
     val back = {
@@ -74,10 +72,10 @@ fun AboutNavigation(
             onBack = back,
             onLicenses = { page = PAGE_LICENSES },
             onVpnSettings = onOpenVpnSettings,
-            onWebsite = onOpenWebsite,
-            onPrivacy = onOpenPrivacy,
-            onSource = onOpenSource,
-            onUpstream = onOpenUpstream,
+            onWebsite = { openLink(AppConfig.WEBSITE_URL) },
+            onPrivacy = { openLink(privacyUrl) },
+            onSource = { openLink(AppConfig.APP_URL) },
+            onUpstream = { openLink(AppConfig.UPSTREAM_URL) },
             onTranslators = onOpenTranslators,
         )
 
@@ -95,7 +93,7 @@ fun AboutNavigation(
                 entry = entry,
                 paragraphs = if (state.openLicenseId == page) state.paragraphs else emptyList(),
                 onBack = back,
-                onOpenUrl = onOpenUrl,
+                onOpenUrl = openLink,
             )
         }
     }

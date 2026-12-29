@@ -138,6 +138,7 @@ android {
             buildConfigField("String", "DISTRIBUTION", "\"Play Store\"")
             // Never configurable here: this flavor is the one that is published.
             buildConfigField("boolean", "TEST_LOG", "false")
+            proguardFile("proguard-no-log.pro")
         }
     }
 

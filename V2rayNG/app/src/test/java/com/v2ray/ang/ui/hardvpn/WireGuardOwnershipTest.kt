@@ -19,7 +19,7 @@ class WireGuardOwnershipTest {
     fun wireGuardIsADistinctOwnerFromAllXrayDomains() {
         val xrayOwners = ConfigDomain.entries.map { it.toOwner() }
         assertEquals(
-            setOf(ConnectionOwner.Home, ConnectionOwner.Explore, ConnectionOwner.Manual),
+            setOf(ConnectionOwner.Home, ConnectionOwner.Explore),
             xrayOwners.toSet(),
         )
         assertFalse(ConnectionOwner.WireGuard in xrayOwners)

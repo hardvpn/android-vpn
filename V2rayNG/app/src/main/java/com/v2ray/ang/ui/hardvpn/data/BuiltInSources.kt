@@ -36,11 +36,7 @@ object BuiltInSources {
 
     private val configured = parseBuiltInSources(BuildConfig.BUILT_IN_SOURCES)
 
-    val xray: List<BuiltInSource> = listOfNotNull(
-        DonatedServers.xrayFeedUrl?.let {
-            BuiltInSource(DonatedServers.EXPLORE_SOURCE_ID, ConfigDomain.Explore, "Donated servers", listOf(it))
-        },
-    ) + configured.xray
+    val xray: List<BuiltInSource> = configured.xray
 
     val openVpn: List<OpenVpnSource> = configured.openVpn
 

@@ -54,7 +54,6 @@ fun HomeScreen(
     isResumed: Boolean,
     onToggleConnection: () -> Unit,
     onAutomaticConnect: () -> Unit,
-    onPremiumClick: () -> Unit,
     onServerCardClick: () -> Unit,
     onRecentClick: (HomeServer) -> Unit,
     onSponsorsClick: () -> Unit,
@@ -85,7 +84,7 @@ fun HomeScreen(
         connected = state.isConnected,
         destination = state.destination,
         onDestination = onDestination,
-        header = { BrandHeader(BrandCyan) { PremiumPill(onPremiumClick) } },
+        header = { BrandHeader(BrandCyan) },
         markerDiameter = MarkerDiameter,
         marker = { diameter ->
             when {
@@ -120,30 +119,6 @@ fun HomeScreen(
             FooterLink(AppIcon.Heart, Gold, stringResource(R.string.hv_sponsors), onSponsorsClick)
             FooterLink(AppIcon.Info, LightBlue, stringResource(R.string.title_about), onAboutClick)
         }
-    }
-}
-
-@Composable
-private fun PremiumPill(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .height(48.dp)
-            .padding(vertical = 3.dp)
-            .clip(CircleShape)
-            .background(Gold)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 15.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        DrawIcon(AppIcon.Crown, Color(0xFF3A2A05), Modifier.size(18.dp), strokeWidth = 2f)
-        Text(
-            text = stringResource(R.string.hv_premium),
-            color = Color(0xFF3A2A05),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
     }
 }
 
