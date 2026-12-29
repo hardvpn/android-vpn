@@ -42,7 +42,7 @@ class RoutingDefaultsTest {
         assertFalse(RoutingDefaults.isUntouched(former.drop(1), former))
         assertFalse(RoutingDefaults.isUntouched(former.map { it.copy(enabled = false) }, former))
         assertFalse(RoutingDefaults.isUntouched(former.reversed(), former))
-        assertFalse(RoutingDefaults.isUntouched(preset(RoutingType.GLOBAL), former))
+        assertFalse(RoutingDefaults.isUntouched(preset(RoutingType.DIRECT_IR_CN_RU), former))
         assertFalse(RoutingDefaults.isUntouched(former, null))
     }
 }
