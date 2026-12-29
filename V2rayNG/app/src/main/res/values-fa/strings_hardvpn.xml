@@ -3,7 +3,6 @@
     <string name="hv_nav_home">خانه</string>
     <string name="hv_nav_explore">اکسپلور</string>
     <string name="hv_nav_wireguard">وایرگارد</string>
-    <string name="hv_nav_import">ورود دستی</string>
     <string name="hv_status_connected">متصل هستید</string>
     <string name="hv_status_disconnected">اتصال برقرار نیست</string>
     <string name="hv_status_connecting">در حال اتصال…</string>

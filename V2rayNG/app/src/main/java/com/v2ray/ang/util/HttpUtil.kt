@@ -9,7 +9,6 @@ import okhttp3.Credentials
 import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
 import java.io.IOException
 import java.net.IDN
 import java.net.Inet6Address
@@ -108,7 +107,6 @@ object HttpUtil {
         }
     }
 
-
     /**
      * Retrieves the content of a URL as a string.
      *
@@ -176,7 +174,6 @@ object HttpUtil {
                 .header("Connection", "close")
 
             applyEmbeddedBasicAuthHeader(currentUrl, requestBuilder)
-
 
             val headersMap = JsonUtil.parseHeadersToMap(request.requestHeaders)
             for ((key, value) in headersMap) {
@@ -300,40 +297,6 @@ object HttpUtil {
                     null
                 }
             }
-        }
-    }
-
-    fun downloadToFile(
-        request: UrlContentRequest,
-        targetFile: File
-    ): Boolean {
-        val url = request.url ?: return false
-        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .get()
-            .header("Connection", "close")
-        if (request.httpPort != 0 && !request.proxyUsername.isNullOrBlank() && !request.proxyPassword.isNullOrBlank()) {
-            requestBuilder.header("Proxy-Authorization", Credentials.basic(request.proxyUsername, request.proxyPassword))
-        }
-
-        return try {
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    LogUtil.w(AppConfig.TAG, "Failed to download file, code=${response.code}")
-                    return false
-                }
-                val body = response.body ?: return false
-                body.byteStream().use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                true
-            }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to download file", e)
-            false
         }
     }
 }

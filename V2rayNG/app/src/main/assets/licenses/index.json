@@ -227,45 +227,12 @@
     ]
   },
   {
-    "id": "coil",
-    "group": "library",
-    "name": "Coil",
-    "license": "Apache-2.0",
-    "copyright": "Copyright © Coil Contributors",
-    "url": "https://github.com/coil-kt/coil",
-    "texts": [
-      "Apache-2.0.txt"
-    ]
-  },
-  {
     "id": "gson",
     "group": "library",
     "name": "Gson",
     "license": "Apache-2.0",
     "copyright": "Copyright © Google Inc.",
     "url": "https://github.com/google/gson",
-    "texts": [
-      "Apache-2.0.txt"
-    ]
-  },
-  {
-    "id": "zxing",
-    "group": "library",
-    "name": "ZXing",
-    "license": "Apache-2.0",
-    "copyright": "Copyright © ZXing authors",
-    "url": "https://github.com/zxing/zxing",
-    "texts": [
-      "Apache-2.0.txt"
-    ]
-  },
-  {
-    "id": "reorderable",
-    "group": "library",
-    "name": "Reorderable",
-    "license": "Apache-2.0",
-    "copyright": "Copyright © Calvin Liang",
-    "url": "https://github.com/Calvin-LL/Reorderable",
     "texts": [
       "Apache-2.0.txt"
     ]

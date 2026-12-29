@@ -197,14 +197,6 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
         return withTimeoutOrNull(DAEMON_ANSWER_TIMEOUT_MS) { answer.await() }
     }
 
-    /**
-     * Restarts the active daemon so a new server or DNS setting takes effect. v2rayNG's own
-     * restart path is used; if no daemon is running it stays stopped.
-     */
-    fun restartIfRunning() {
-        LauncherManager.restartService(app)
-    }
-
     /** Asks the daemon for this session's traffic totals; it answers with [AppConfig.MSG_TRAFFIC_RESULT]. */
     fun requestTraffic() {
         MessageHelper.sendMsg2Service(app, AppConfig.MSG_QUERY_TRAFFIC, "")

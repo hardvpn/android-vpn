@@ -1,7 +1,6 @@
 package com.v2ray.ang.ui.hardvpn.data
 
 import com.v2ray.ang.ui.hardvpn.ConfigDomain
-import com.v2ray.ang.ui.hardvpn.ConnectionPhase
 import java.util.concurrent.atomic.AtomicLong
 
 /** The section that currently owns the single HardVPN-managed connection. */
@@ -60,7 +59,4 @@ object HardVpnConnectionCoordinator {
 
     /** Owner derived from the domain that the running engine configuration belongs to. */
     fun ownerFor(domain: ConfigDomain): ConnectionOwner = domain.toOwner()
-
-    fun isTransitionBusy(phase: ConnectionPhase): Boolean =
-        phase == ConnectionPhase.Connecting || phase == ConnectionPhase.Disconnecting
 }

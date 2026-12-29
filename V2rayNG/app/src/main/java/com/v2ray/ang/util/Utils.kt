@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.LocaleList
 import android.provider.Settings
 import android.util.Base64
 import android.util.Patterns
@@ -18,9 +17,6 @@ import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 
 object Utils {
@@ -38,22 +34,6 @@ object Utils {
      */
     fun parseInt(str: String?, default: Int = 0): Int {
         return str?.toIntOrNull() ?: default
-    }
-
-    /**
-     * Get text from the clipboard.
-     *
-     * @param context The context to use.
-     * @return The text from the clipboard, or an empty string if an error occurs.
-     */
-    fun getClipboard(context: Context): String {
-        return try {
-            val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cmb.primaryClip?.getItemAt(0)?.text.toString()
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to get clipboard content", e)
-            ""
-        }
     }
 
     /**
@@ -385,13 +365,6 @@ object Utils {
     }
 
     /**
-     * Get the system locale.
-     *
-     * @return The system locale.
-     */
-    fun getSysLocale(): Locale = LocaleList.getDefault().get(0) ?: Locale.getDefault()
-
-    /**
      * Fix illegal characters in a URL.
      *
      * @param str The URL string.
@@ -468,22 +441,5 @@ object Utils {
 
     private fun ipv4ToLong(ip: String): Long {
         return ip.split('.').fold(0L) { result, octet -> (result shl 8) or octet.toLong() }
-    }
-
-    /**
-     * Format a timestamp (milliseconds since epoch) into a date string.
-     * Returns empty string for null or non-positive timestamps.
-     * @param ts timestamp in milliseconds or null
-     * @param pattern SimpleDateFormat pattern, default "yyyy-MM-dd HH:mm"
-     */
-    fun formatTimestamp(ts: Long?, pattern: String = "yyyy-MM-dd HH:mm", locale: Locale = Locale.getDefault()): String {
-        if (ts == null || ts <= 0L) return ""
-        return try {
-            val sdf = SimpleDateFormat(pattern, locale)
-            sdf.format(Date(ts))
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to format timestamp", e)
-            ""
-        }
     }
 }

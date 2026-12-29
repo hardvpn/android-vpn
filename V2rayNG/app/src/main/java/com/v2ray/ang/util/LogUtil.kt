@@ -25,11 +25,6 @@ object LogUtil {
         }
     }
 
-    @Suppress("unused")
-    fun refreshLogLevel() {
-        cachedMinPriority = parsePriority(MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL, DEFAULT_LEVEL))
-    }
-
     private fun minPriority(): Int {
         val cached = cachedMinPriority
         if (cached != CACHE_UNSET) {

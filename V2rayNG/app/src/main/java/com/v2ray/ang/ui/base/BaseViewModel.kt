@@ -14,7 +14,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -38,7 +37,6 @@ abstract class BaseViewModel(application: Application) : AndroidViewModel(applic
 
     @Suppress("PropertyName")
     protected val _viewModelEvent = Channel<ViewModelEvent>()
-    val viewModelEvent = _viewModelEvent.receiveAsFlow()
 
     /**
      * Send neutral toast event (Resource ID).
@@ -101,15 +99,6 @@ abstract class BaseViewModel(application: Application) : AndroidViewModel(applic
      */
     fun getQuantityString(resId: Int, quantity: Int, vararg formatArgs: Any): String {
         return localizedContext.resources.getQuantityString(resId, quantity, *formatArgs)
-    }
-
-    /**
-     * Send finish activity event.
-     */
-    fun finishActivity() {
-        viewModelScope.launch {
-            _viewModelEvent.send(BaseViewModelEvent.FinishActivity)
-        }
     }
 
     /**

@@ -1548,12 +1548,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         connectAutomatically()
     }
 
-    /** Re-issues a traffic sample immediately, used right after a connect. */
-    fun forceTrafficSample() {
-        lastTrafficRequestAt = 0L
-        sampleTraffic()
-    }
-
     private fun onTrafficSample(uplink: Long, downlink: Long) {
         val now = System.currentTimeMillis()
         if (_uiState.value.phase != ConnectionPhase.Connected) {
@@ -2770,10 +2764,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     fun acceptTerms() {
         repository.acceptTerms()
         _uiState.value = _uiState.value.copy(termsAccepted = true)
-    }
-
-    fun requestEngineRestart() {
-        engine.restartIfRunning()
     }
 
     fun dismissBanner(id: String) {

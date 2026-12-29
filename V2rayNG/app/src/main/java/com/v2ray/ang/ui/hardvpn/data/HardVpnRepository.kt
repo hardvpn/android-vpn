@@ -186,7 +186,6 @@ class HardVpnRepository(private val app: AngApplication) {
 
     /** Import Config subscription sources (names and counts only, never URLs). */
 
-
     /**
      * Projects one stored profile into the safe display model.
      *
@@ -590,18 +589,6 @@ class HardVpnRepository(private val app: AngApplication) {
     // Boost Security (real, verified engine setting only)
     // ------------------------------------------------------------------
 
-    /**
-     * "Boost Security" is wired to v2rayNG's local DNS interception preference
-     * ([AppConfig.PREF_LOCAL_DNS_ENABLED]), which the core config builder actually consumes.
-     * It is stored, not forced: the running tunnel keeps its current configuration until the
-     * next connection, and the UI states that honestly.
-     */
-    fun isLocalDnsEnabled(): Boolean =
-        MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false)
-
-    fun setLocalDnsEnabled(enabled: Boolean): Boolean =
-        MmkvManager.encodeSettings(AppConfig.PREF_LOCAL_DNS_ENABLED, enabled)
-
     // ------------------------------------------------------------------
     // WireGuard (AmneziaWG) profiles
     // ------------------------------------------------------------------
@@ -753,7 +740,4 @@ class HardVpnRepository(private val app: AngApplication) {
         val profile = MmkvManager.decodeServerConfig(guid) ?: return null
         return countries(profile.subscriptionId)[guid] ?: detectCountryCode(sanitizeName(profile.remarks))
     }
-
-    fun hasAnyEngineSelection(): Boolean =
-        !MmkvManager.getSelectServer().isNullOrBlank()
 }

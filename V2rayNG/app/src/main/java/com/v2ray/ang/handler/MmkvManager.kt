@@ -2,12 +2,6 @@ package com.v2ray.ang.handler
 
 import android.content.Context
 import android.util.Log
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKVHandler
 import com.tencent.mmkv.MMKVLogLevel
@@ -17,19 +11,13 @@ import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
 import com.v2ray.ang.AppConfig.TAG
 import com.v2ray.ang.BuildConfig
-import com.v2ray.ang.dto.entities.AssetUrlCache
-import com.v2ray.ang.dto.entities.AssetUrlItem
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
-import com.v2ray.ang.dto.entities.WebDavConfig
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.Utils
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 
 internal class ProfileStorageException(message: String) : IllegalStateException(message)
 
@@ -42,13 +30,11 @@ object MmkvManager {
     private const val ID_SERVER_RAW = "SERVER_RAW"
     private const val ID_SERVER_AFF = "SERVER_AFF"
     private const val ID_SUB = "SUB"
-    private const val ID_ASSET = "ASSET"
     private const val ID_SETTING = "SETTING"
     private const val KEY_SELECTED_SERVER = "SELECTED_SERVER"
     private const val KEY_ANG_CONFIGS = "ANG_CONFIGS"
     private const val KEY_SUB_SERVER_PREFIX = "SUB_SERVERS_"
     private const val KEY_SUB_IDS = "SUB_IDS"
-    private const val KEY_WEBDAV_CONFIG = "WEBDAV_CONFIG"
 
     private val recoveryHandler = object : MMKVHandler {
         override fun onMMKVCRCCheckFail(mmapID: String) =
@@ -73,7 +59,6 @@ object MmkvManager {
     private val serverRawStorage by lazy { MMKV.mmkvWithID(ID_SERVER_RAW, MMKV.MULTI_PROCESS_MODE) }
     private val serverAffStorage by lazy { MMKV.mmkvWithID(ID_SERVER_AFF, MMKV.MULTI_PROCESS_MODE) }
     private val subStorage by lazy { MMKV.mmkvWithID(ID_SUB, MMKV.MULTI_PROCESS_MODE) }
-    private val assetStorage by lazy { MMKV.mmkvWithID(ID_ASSET, MMKV.MULTI_PROCESS_MODE) }
     private val settingsStorage by lazy { MMKV.mmkvWithID(ID_SETTING, MMKV.MULTI_PROCESS_MODE) }
 
     private inline fun <T> withProfileIndexLock(block: () -> T): T {
@@ -165,7 +150,6 @@ object MmkvManager {
         return mainStorage.decodeString(KEY_ANG_CONFIGS)
     }
 
-
     /**
      * Gets the selected server GUID.
      *
@@ -198,7 +182,6 @@ object MmkvManager {
             persistServerList(serverList, subscriptionId)
         }
     }
-
 
     /**
      * Decodes the server list for a given subscription.
@@ -240,7 +223,6 @@ object MmkvManager {
         return allServers
     }
 
-
     /**
      * Decodes the server configuration.
      *
@@ -257,7 +239,6 @@ object MmkvManager {
         }
         return JsonUtil.fromJsonSafe(json, ProfileItem::class.java)
     }
-
 
     /**
      * Encodes the server configuration.
@@ -505,23 +486,6 @@ object MmkvManager {
     }
 
     /**
-     * Removes all server configurations.
-     *
-     * @return The number of server configurations removed.
-     */
-    fun removeAllServer(): Int {
-        val count = profileFullStorage.allKeys()?.count() ?: 0
-        profileFullStorage.clearAll()
-        serverAffStorage.clearAll()
-        serverRawStorage.clearAll()
-
-        decodeSubscriptions().forEach { sub ->
-            encodeServerList(mutableListOf(), sub.guid)
-        }
-        return count
-    }
-
-    /**
      * Removes invalid server configurations.
      *
      * @param guid The server GUID.
@@ -550,16 +514,6 @@ object MmkvManager {
     }
 
     /**
-     * Encodes the raw server configuration.
-     *
-     * @param guid The server GUID.
-     * @param config The raw server configuration.
-     */
-    fun encodeServerRaw(guid: String, config: String) {
-        serverRawStorage.encode(guid, config)
-    }
-
-    /**
      * Decodes the raw server configuration.
      *
      * @param guid The server GUID.
@@ -567,56 +521,6 @@ object MmkvManager {
      */
     fun decodeServerRaw(guid: String): String? {
         return serverRawStorage.decodeString(guid)
-    }
-
-    /**
-     * Removes profile payloads that are provably absent from their raw SUB_SERVERS_* index.
-     *
-     * SUB_IDS and SUB are intentionally ignored: either store can be missing after MMKV
-     * recovery while the group indexes still identify live profiles. If any group index or
-     * profile payload needed for a decision is unreadable, that data is preserved.
-     *
-     * @return The number of profile payloads removed, or null if cleanup could not run safely.
-     */
-    internal fun removeOrphanedServerProfiles(): Int? = synchronized(mainStorage) {
-        mainStorage.lock()
-        try {
-            val indexedServersBySubscription = mainStorage.allKeys().orEmpty()
-                .asSequence()
-                .filter { key -> key.startsWith(KEY_SUB_SERVER_PREFIX) }
-                .associate { key ->
-                    val subscriptionId = key.removePrefix(KEY_SUB_SERVER_PREFIX)
-                    val json = mainStorage.decodeString(key)
-                    val serverIds = if (json.isNullOrBlank()) {
-                        null
-                    } else {
-                        JsonUtil.fromJsonSafe(json, Array<String>::class.java)?.toSet()
-                    }
-                    subscriptionId to serverIds
-                }
-
-            val profiles = profileFullStorage.allKeys().orEmpty().map { guid ->
-                StoredProfileReference(
-                    guid = guid,
-                    subscriptionId = decodeServerConfig(guid)?.subscriptionId,
-                )
-            }
-            val orphans = OrphanProfileCleaner.findOrphans(
-                profiles = profiles,
-                indexedServersBySubscription = indexedServersBySubscription,
-                selectedServer = getSelectServer(),
-            ) ?: return@synchronized null
-
-            if (orphans.isNotEmpty()) {
-                val keys = orphans.toTypedArray()
-                profileFullStorage.removeValuesForKeys(keys)
-                serverAffStorage.removeValuesForKeys(keys)
-                serverRawStorage.removeValuesForKeys(keys)
-            }
-            orphans.size
-        } finally {
-            mainStorage.unlock()
-        }
     }
 
     //endregion
@@ -729,54 +633,6 @@ object MmkvManager {
     //endregion
 
     //region Asset
-
-    /**
-     * Decodes the asset URLs.
-     *
-     * @return The list of asset URLs.
-     */
-    fun decodeAssetUrls(): List<AssetUrlCache> {
-        val assetUrlItems = mutableListOf<AssetUrlCache>()
-        assetStorage.allKeys()?.forEach { key ->
-            val json = assetStorage.decodeString(key)
-            if (!json.isNullOrBlank()) {
-                val item = JsonUtil.fromJsonSafe(json, AssetUrlItem::class.java) ?: AssetUrlItem()
-                assetUrlItems.add(AssetUrlCache(key, item))
-            }
-        }
-        return assetUrlItems.sortedBy { it.assetUrl.addedTime }
-    }
-
-    /**
-     * Removes the asset URL.
-     *
-     * @param assetid The asset ID.
-     */
-    fun removeAssetUrl(assetid: String) {
-        assetStorage.remove(assetid)
-    }
-
-    /**
-     * Encodes the asset.
-     *
-     * @param assetid The asset ID.
-     * @param assetItem The asset item.
-     */
-    fun encodeAsset(assetid: String, assetItem: AssetUrlItem) {
-        val key = assetid.ifBlank { Utils.getUuid() }
-        assetStorage.encode(key, JsonUtil.toJson(assetItem))
-    }
-
-    /**
-     * Decodes the asset.
-     *
-     * @param assetid The asset ID.
-     * @return The asset item.
-     */
-    fun decodeAsset(assetid: String): AssetUrlItem? {
-        val json = assetStorage.decodeString(assetid) ?: return null
-        return JsonUtil.fromJsonSafe(json, AssetUrlItem::class.java)
-    }
 
     //endregion
 
@@ -918,17 +774,6 @@ object MmkvManager {
     }
 
     /**
-     * Decodes the settings float.
-     *
-     * @param key The settings key.
-     * @param defaultValue The default value.
-     * @return The settings value.
-     */
-    fun decodeSettingsFloat(key: String, defaultValue: Float): Float {
-        return settingsStorage.decodeFloat(key, defaultValue)
-    }
-
-    /**
      * Decodes the settings boolean.
      *
      * @param key The settings key.
@@ -959,16 +804,6 @@ object MmkvManager {
         return settingsStorage.decodeStringSet(key)
     }
 
-
-    /**
-     * Encodes the start on boot setting.
-     *
-     * @param startOnBoot Whether to start on boot.
-     */
-    fun encodeStartOnBoot(startOnBoot: Boolean) {
-        encodeSettings(PREF_IS_BOOTED, startOnBoot)
-    }
-
     /**
      * Decodes the start on boot setting.
      *
@@ -982,72 +817,9 @@ object MmkvManager {
 
     //region WebDAV
 
-    /**
-     * Encodes the WebDAV config as JSON into storage.
-     */
-    fun encodeWebDavConfig(config: WebDavConfig): Boolean {
-        return mainStorage.encode(KEY_WEBDAV_CONFIG, JsonUtil.toJson(config))
-    }
-
-    /**
-     * Decodes the WebDAV config from storage.
-     */
-    fun decodeWebDavConfig(): WebDavConfig? {
-        val json = mainStorage.decodeString(KEY_WEBDAV_CONFIG) ?: return null
-        return JsonUtil.fromJsonSafe(json, WebDavConfig::class.java)
-    }
-
     //endregion
 
     //region Compose helpers for Settings
-
-    /**
-     * MMKV-backed String state, auto-persists and notifies on change.
-     */
-    @Composable
-    fun rememberMmkvString(
-        key: String,
-        default: String = ""
-    ): MutableState<String> {
-        val state = remember(key) {
-            mutableStateOf(decodeSettingsString(key, default) ?: default)
-        }
-
-        LaunchedEffect(key) {
-            snapshotFlow { state.value }
-                .drop(1)
-                .distinctUntilChanged()
-                .collectLatest { value ->
-                    encodeSettings(key, value)
-                    SettingsChangeManager.notifySettingChanged(key)
-                }
-        }
-        return state
-    }
-
-    /**
-     * MMKV-backed Boolean state, auto-persists and notifies on change.
-     */
-    @Composable
-    fun rememberMmkvBool(
-        key: String,
-        default: Boolean = false
-    ): MutableState<Boolean> {
-        val state = remember(key) {
-            mutableStateOf(decodeSettingsBool(key, default))
-        }
-
-        LaunchedEffect(key) {
-            snapshotFlow { state.value }
-                .drop(1)
-                .distinctUntilChanged()
-                .collectLatest { value ->
-                    encodeSettings(key, value)
-                    SettingsChangeManager.notifySettingChanged(key)
-                }
-        }
-        return state
-    }
 
     //endregion
 }
