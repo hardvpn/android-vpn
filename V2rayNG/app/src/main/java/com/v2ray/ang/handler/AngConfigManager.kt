@@ -230,7 +230,7 @@ object AngConfigManager {
                 if (str.startsWith(scheme)) parser(str) else null
             }
 
-            if (config == null) {
+            if (config == null || !isEncrypted(config)) {
                 return null
             }
 
@@ -241,6 +241,20 @@ object AngConfigManager {
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to parse config", e)
             return null
+        }
+    }
+
+    /** False for a server that would carry the traffic of the phone readable to anyone on the way to it. */
+    internal fun isEncrypted(profile: ProfileItem): Boolean {
+        val tls = profile.security.equals(AppConfig.TLS, true) || profile.security.equals(AppConfig.REALITY, true)
+        val method = profile.method.orEmpty().lowercase()
+        return when (profile.configType) {
+            EConfigType.VLESS -> tls || method !in setOf("", "none")
+            EConfigType.VMESS -> tls || method !in setOf("none", "zero")
+            EConfigType.TROJAN -> tls
+            EConfigType.SHADOWSOCKS -> tls || method !in setOf("", "none", "plain")
+            EConfigType.SOCKS, EConfigType.HTTP -> false
+            else -> true
         }
     }
 

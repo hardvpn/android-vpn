@@ -50,6 +50,8 @@ object OpenVpnConfigSanitizer {
         "resolv-retry", "topology",
     )
 
+    private val CIPHER_DIRECTIVES = setOf("cipher", "data-ciphers", "data-ciphers-fallback", "ncp-ciphers")
+
     private val ALLOWED_BLOCKS = setOf(
         "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "extra-certs",
     )
@@ -147,6 +149,10 @@ object OpenVpnConfigSanitizer {
                     if ((name == "dev" || name == "dev-type") &&
                         tokens.getOrNull(1)?.startsWith("tun", ignoreCase = true) != true
                     ) return reject(OpenVpnRejection.UnsupportedMode)
+                    // The tunnel has to be encrypted up to the server.
+                    if (name in CIPHER_DIRECTIVES && tokens.drop(1).any { "none" in it.lowercase(Locale.ROOT).split(':') }) {
+                        return reject(OpenVpnRejection.UnsupportedMode)
+                    }
                     directives.add((listOf(name) + tokens.drop(1)).joinToString(" "))
                 }
 

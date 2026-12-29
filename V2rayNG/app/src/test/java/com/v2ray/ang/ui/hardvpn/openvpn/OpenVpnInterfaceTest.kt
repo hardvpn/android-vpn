@@ -62,10 +62,15 @@ class OpenVpnInterfaceTest {
         assertNull(open.mappingTo(settings("10.8.0.6", mtu = 1400)))
         assertNull(open.mappingTo(settings("10.8.0.6", dns = emptyList())))
         assertNull(open.mappingTo(settings("fd00::6")))
-        assertNull(open.mappingTo(settings("10.8.0.6").also { it.addresses += Subnet("fd00::6", 64) }))
-        assertNull(
-            open.mappingTo(settings("10.8.0.6", routes = listOf(Subnet("0.0.0.0", 0), Subnet("::", 0)))),
-        )
+    }
+
+    @Test
+    fun `a server that offers IPv6 too keeps an interface without it`() {
+        val both = settings("10.8.0.6", routes = listOf(Subnet("0.0.0.0", 0), Subnet("::", 0), Subnet("2000::", 3)))
+            .also { it.addresses += Subnet("fd00::6", 64) }
+        assertEquals(listOf("10.9.1.2" to "10.8.0.6"), settings("10.9.1.2").mappingTo(both))
+        // The other way round the interface would promise IPv6 that the next server does not carry.
+        assertNull(both.mappingTo(settings("10.9.1.2")))
     }
 
     @Test
