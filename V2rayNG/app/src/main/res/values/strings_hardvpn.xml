@@ -5,6 +5,7 @@
     <string name="hv_nav_wireguard">WireGuard</string>
     <string name="hv_nav_openvpn" translatable="false">OpenVPN</string>
     <string name="hv_official_server" translatable="false">HardVPN Server</string>
+    <string name="hv_official_short" translatable="false">HardVPN</string>
     <string name="hv_status_connected">Connected</string>
     <string name="hv_status_disconnected">Not connected</string>
     <string name="hv_status_connecting">Connecting…</string>

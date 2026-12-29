@@ -353,17 +353,15 @@ private fun TileLabel(text: String) {
     )
 }
 
-/** The last real ping, or the section of engines without one here. */
+/** Whose server it is when it is ours, else its last real ping, else its section. */
 @Composable
 private fun RecentDetail(server: HomeServer) {
-    when (server.kind) {
-        RecentKind.Home, RecentKind.Explore -> {
-            val ping = server.pingMs?.takeIf { it > 0L }
-            val spoken = if (ping == null) {
-                stringResource(R.string.hv_ping_unknown)
-            } else {
-                stringResource(R.string.hv_ping_value, ping.toInt())
-            }
+    val ping = server.pingMs?.takeIf { it > 0L }
+    when {
+        server.official -> TileLabel(stringResource(R.string.hv_official_short))
+        ping == null -> TileLabel(stringResource(server.label))
+        else -> {
+            val spoken = stringResource(R.string.hv_ping_value, ping.toInt())
             NumberText(
                 text = pingLabel(ping),
                 color = Muted,
@@ -372,8 +370,6 @@ private fun RecentDetail(server: HomeServer) {
                 fontWeight = FontWeight.Normal,
             )
         }
-
-        RecentKind.WireGuard, RecentKind.OpenVpn -> TileLabel(stringResource(server.label))
     }
 }
 
