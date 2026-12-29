@@ -74,12 +74,12 @@
     <string name="hv_sponsors_free">جای شما به‌عنوان اسپانسر</string>
     <string name="hv_sponsors_invite_title">می‌خواهید اسپانسر باشید؟</string>
     <string name="hv_sponsors_invite_body">HardVPN پروژه‌ای بشردوستانه برای دسترسی مردم به اینترنت آزاد است. اگر می‌خواهید شما هم اسپانسر آن باشید، با ما تماس بگیرید.</string>
-    <string name="hv_sponsors_contact">تماس با شرکت</string>
+    <string name="hv_sponsors_contact">تماس با ایمیل</string>
     <string name="hv_link_title">خروج از برنامه؟</string>
     <string name="hv_link_body">نشانی %1$s در مرورگر شما و بیرون از HardVPN باز می‌شود.</string>
+    <string name="hv_link_email_body">برنامهٔ ایمیل شما، بیرون از HardVPN، برای نوشتن به %1$s باز می‌شود.</string>
     <string name="hv_link_instagram_title">وارد اینستاگرام می‌شوید</string>
     <string name="hv_link_instagram_body">صفحهٔ \u2066@kazemiom\u2069 در اینستاگرام و بیرون از HardVPN باز می‌شود. ادامه می‌دهید؟</string>
     <string name="hv_link_open">باز کردن</string>
     <string name="hv_url_privacy">https://hardvpn.net/privacy/</string>
-    <string name="hv_url_contact">https://kazemiom.com/#contact</string>
 </resources>

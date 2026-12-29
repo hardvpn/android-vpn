@@ -39,7 +39,6 @@ import com.v2ray.ang.R
 @Composable
 fun SponsorsScreen(onBack: () -> Unit) {
     val openLink = rememberLinkOpener()
-    val contactUrl = stringResource(R.string.hv_url_contact)
 
     HardVpnPage {
         ScreenHeader(
@@ -88,7 +87,7 @@ fun SponsorsScreen(onBack: () -> Unit) {
                     )
                     PrimaryButton(
                         text = stringResource(R.string.hv_sponsors_contact),
-                        onClick = { openLink(contactUrl) },
+                        onClick = { openLink("mailto:" + AppConfig.SUPPORT_EMAIL) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

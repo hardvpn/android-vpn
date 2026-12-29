@@ -76,12 +76,12 @@
     <string name="hv_sponsors_free">Your place as a sponsor</string>
     <string name="hv_sponsors_invite_title">Would you like to be a sponsor?</string>
     <string name="hv_sponsors_invite_body">HardVPN is a humanitarian project that helps people reach a free internet. If you want to support it, contact us.</string>
-    <string name="hv_sponsors_contact">Contact the company</string>
+    <string name="hv_sponsors_contact">Contact us by email</string>
     <string name="hv_link_title">Leave the app?</string>
     <string name="hv_link_body">%1$s will open in your browser, outside HardVPN.</string>
+    <string name="hv_link_email_body">Your email app will open, outside HardVPN, to write to %1$s.</string>
     <string name="hv_link_instagram_title">Open Instagram?</string>
     <string name="hv_link_instagram_body">You are leaving HardVPN for the @kazemiom page on Instagram.</string>
     <string name="hv_link_open">Open</string>
     <string name="hv_url_privacy">https://hardvpn.net/en/privacy/</string>
-    <string name="hv_url_contact">https://kazemiom.com/en/#contact</string>
 </resources>

@@ -932,11 +932,15 @@ fun rememberLinkOpener(): (String) -> Unit {
 
     pending?.let { url ->
         val instagram = url == AppConfig.SPONSOR_INSTAGRAM_URL
+        val email = url.startsWith("mailto:")
         ConfirmDialog(
             title = stringResource(if (instagram) R.string.hv_link_instagram_title else R.string.hv_link_title),
             message = if (instagram) stringResource(R.string.hv_link_instagram_body)
             // Isolated left to right, so that the address keeps its order in a Persian sentence.
-            else stringResource(R.string.hv_link_body, "\u2066" + url.toUri().host.orEmpty() + "\u2069"),
+            else stringResource(
+                if (email) R.string.hv_link_email_body else R.string.hv_link_body,
+                "\u2066" + (if (email) url.removePrefix("mailto:") else url.toUri().host.orEmpty()) + "\u2069",
+            ),
             confirmLabel = stringResource(R.string.hv_link_open),
             onDismiss = { pending = null },
             onConfirm = {

@@ -38,6 +38,7 @@ object AppConfig {
     const val GITHUB_URL = "https://github.com"
     /** The publisher's website for this app. */
     const val WEBSITE_URL = "https://hardvpn.net"
+    const val SUPPORT_EMAIL = "support@hardvpn.net"
     const val SPONSOR_INSTAGRAM_URL = "https://www.instagram.com/kazemiom"
 
     /** The project this app is a modified version of. */
