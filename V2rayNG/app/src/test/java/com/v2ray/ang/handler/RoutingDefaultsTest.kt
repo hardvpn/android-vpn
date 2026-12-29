@@ -45,11 +45,4 @@ class RoutingDefaultsTest {
         assertFalse(RoutingDefaults.isUntouched(preset(RoutingType.GLOBAL), former))
         assertFalse(RoutingDefaults.isUntouched(former, null))
     }
-
-    @Test
-    fun rootModeNeverAsksTheSystemResolver() {
-        assertEquals(listOf("localhost"), RoutingDefaults.directDnsServers(emptyList(), rootMode = false))
-        assertEquals(listOf(AppConfig.DNS_DIRECT), RoutingDefaults.directDnsServers(listOf("localhost"), rootMode = true))
-        assertEquals(listOf("9.9.9.9"), RoutingDefaults.directDnsServers(listOf("9.9.9.9"), rootMode = true))
-    }
 }

@@ -60,14 +60,10 @@
     <string name="title_translators">Translators</string>
 
 
-    <string name="title_pref_auto_update_subscription">Automatically update subscriptions</string>
 
-    <string name="toast_root_required">Root access is required for this feature</string>
 
     <string name="title_service_restart">Restart service</string>
-    <string name="title_del_invalid_config">Delete invalid configs</string>
     <string name="title_real_ping_all_server">Test real delays</string>
-    <string name="title_sort_by_test_results">Sort by test results</string>
 
 
     <!-- RoutingSettingActivity -->
@@ -95,7 +91,5 @@
     <string name="acc_stop">Stop service</string>
     <string name="acc_back">Back</string>
     <string name="permission_notification">Notification</string>
-    <string name="subscription_update_updating">Updating subscription: %1$s</string>
-    <string name="subscription_update_progress">Testing %2$s: %1$s</string>
 
 </resources>

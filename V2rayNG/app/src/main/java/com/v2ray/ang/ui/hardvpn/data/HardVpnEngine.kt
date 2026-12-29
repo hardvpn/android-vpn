@@ -133,8 +133,6 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
         return EngineEvent.Traffic(up, down)
     }
 
-    fun isVpnMode(): Boolean = SettingsManager.isVpnMode()
-
     /** Engine selection that the daemon will actually start. */
     fun selectedGuid(): String? = MmkvManager.getSelectServer()
 
@@ -175,7 +173,7 @@ class HardVpnEngine(private val app: AngApplication) : Closeable {
     }
 
     /** Last resort for a daemon that no longer answers, see [LauncherManager.forceStopDaemon]. */
-    fun forceStop(): Boolean = LauncherManager.forceStopDaemon(app)
+    fun forceStop() = LauncherManager.forceStopDaemon(app)
 
     /**
      * Asks the daemon to stop. True when a daemon handled the request, false when none is

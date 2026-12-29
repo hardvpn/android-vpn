@@ -13,7 +13,6 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.ProfileStorageException
-import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.ui.hardvpn.ConfigDomain
 import com.v2ray.ang.ui.hardvpn.WgProfileUi
 import com.v2ray.ang.ui.hardvpn.DomainSnapshot
@@ -407,7 +406,6 @@ class HardVpnRepository(private val app: AngApplication) {
         }
         XRAY_DOMAINS.forEach { domain ->
             sourceIds(domain).forEach { id ->
-                leaveUpstreamUpdater(id)
                 if (route == null || !isOverdue(id, maxAgeMs)) return@forEach
                 val hasServers = MmkvManager.decodeServerList(id).isNotEmpty()
                 if (!asked && !ListUpdateFailures.mayTry(id, route, hasServers)) return@forEach
@@ -415,14 +413,6 @@ class HardVpnRepository(private val app: AngApplication) {
             }
         }
         changed
-    }
-
-    /** Earlier versions let SubscriptionUpdater refresh the lists; see [ServerListUpdateWorker]. */
-    private fun leaveUpstreamUpdater(sourceId: String) {
-        val item = MmkvManager.decodeSubscription(sourceId)?.takeIf { it.autoUpdate } ?: return
-        MmkvManager.encodeSubscription(sourceId, item.copy(autoUpdate = false))
-        runCatching { SubscriptionUpdater.cancelOne(app, sourceId) }
-            .onFailure { LogUtil.e(AppConfig.TAG, "HardVPN lists: cancel old update failed, source=$sourceId", it) }
     }
 
     fun hasOverdueSource(): Boolean = XRAY_DOMAINS.any { domain -> sourceIds(domain).any { isOverdue(it) } }
@@ -438,17 +428,9 @@ class HardVpnRepository(private val app: AngApplication) {
     private fun isBuiltIn(sourceId: String): Boolean =
         sourceId == DonatedServers.EXPLORE_SOURCE_ID || sourceId.startsWith(BuiltInSources.ID_PREFIX)
 
-    fun renameSource(domain: ConfigDomain, sourceId: String, newName: String) {
-        if (!sourceIds(domain).contains(sourceId)) return
-        val item = MmkvManager.decodeSubscription(sourceId) ?: return
-        item.remarks = sanitizeName(newName).ifBlank { item.remarks }
-        MmkvManager.encodeSubscription(sourceId, item)
-    }
-
     /** Removes a source and only that source's profiles. */
     fun removeSource(domain: ConfigDomain, sourceId: String) {
         if (!sourceIds(domain).contains(sourceId)) return
-        runCatching { SubscriptionUpdater.cancelOne(app, sourceId) }
         MmkvManager.removeSubscription(sourceId)
         MmkvManager.encodeSettings(sourceFailureKey(sourceId), false)
         ListUpdateFailures.clear(sourceId)

@@ -261,10 +261,8 @@ object SettingsManager {
     fun getDomesticDnsServers(): List<String> {
         val domesticDns =
             MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS) ?: AppConfig.DNS_DIRECT_SYSTEM
-        return RoutingDefaults.directDnsServers(
-            domesticDns.split(",").filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) },
-            isRootMode()
-        )
+        return domesticDns.split(",").filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
+            .ifEmpty { listOf(AppConfig.DNS_DIRECT_SYSTEM) }
     }
 
     /**
@@ -342,22 +340,6 @@ object SettingsManager {
     }
 
     /**
-     * Check if VPN mode is enabled.
-     * @return True if VPN mode is enabled, false otherwise.
-     */
-    fun isVpnMode(): Boolean {
-        val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_MODE)
-        return mode == null || mode == VPN
-    }
-
-    /**
-     * Check if a root (system-wide) run mode is selected.
-     */
-    fun isRootMode(): Boolean {
-        return MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_MODE_ENABLE, false)
-    }
-
-    /**
      *  Check if process routing can be used.
      */
     fun canUseProcessRouting(): Boolean {
@@ -384,7 +366,6 @@ object SettingsManager {
      */
     private fun ensureDefaultSettings() {
         // Write defaults in the exact order requested by the user
-        ensureDefaultValue(AppConfig.PREF_MODE, VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_DNS, AppConfig.DNS_VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
         ensureDefaultValue(AppConfig.PREF_SOCKS_PORT, AppConfig.PORT_SOCKS)

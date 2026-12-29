@@ -775,7 +775,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 return false
             }
         }
-        switchesInPlace = _uiState.value.isConnected && engineUp && isVpnMode()
+        switchesInPlace = _uiState.value.isConnected && engineUp
         if (!switchesInPlace && mayEngineBeRunning()) {
             stopEngineAndAwait()
             if (!HardVpnConnectionCoordinator.isCurrent(operation) ||
@@ -854,7 +854,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun stopEngineAndAwait() {
         _uiState.value = _uiState.value.copy(phase = ConnectionPhase.Disconnecting)
-        if (_uiState.value.isSwitching && isVpnMode()) switchGuard.block()
+        if (_uiState.value.isSwitching) switchGuard.block()
         val startedAt = SystemClock.elapsedRealtime()
         while (true) {
             val handled = engine.stop()
@@ -880,14 +880,13 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         }
         // The daemon hangs. Ending its process frees the VPN slot, and only its silence
         // afterwards counts as stopped.
-        if (withContext(Dispatchers.IO) { engine.forceStop() }) {
-            repeat(FORCE_STOP_CHECKS) {
-                delay(FORCE_STOP_CHECK_MS)
-                if (_uiState.value.phase != ConnectionPhase.Disconnecting) return
-                if (engine.queryState() == false) {
-                    markEngineStopped()
-                    return
-                }
+        withContext(Dispatchers.IO) { engine.forceStop() }
+        repeat(FORCE_STOP_CHECKS) {
+            delay(FORCE_STOP_CHECK_MS)
+            if (_uiState.value.phase != ConnectionPhase.Disconnecting) return
+            if (engine.queryState() == false) {
+                markEngineStopped()
+                return
             }
         }
         if (_uiState.value.phase != ConnectionPhase.Disconnecting) return
@@ -905,21 +904,21 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         stopPing()
         val selected = if (repository.isAutoSelect(domain)) null else repository.selectedGuid(domain)
         request(ConnectTarget(domain.toOwner(), selected)) {
-            if (prepareConnection(domain, replaceCurrent)) startWithConsent(isVpnMode(), ::startEngine)
+            if (prepareConnection(domain, replaceCurrent)) startWithConsent(::startEngine)
         }
     }
 
     fun connectWireGuard(profileId: String) {
         stopPing()
         request(ConnectTarget(ConnectionOwner.WireGuard, profileId)) {
-            if (prepareWireGuardConnection(profileId)) startWithConsent(true, ::startWireGuard)
+            if (prepareWireGuardConnection(profileId)) startWithConsent(::startWireGuard)
         }
     }
 
     fun connectOpenVpn() {
         stopPing()
         request(ConnectTarget(ConnectionOwner.OpenVpn, _uiState.value.openVpn.selectedServerId)) {
-            if (prepareOpenVpnConnection()) startWithConsent(true, ::startOpenVpn)
+            if (prepareOpenVpnConnection()) startWithConsent(::startOpenVpn)
         }
     }
 
@@ -942,7 +941,7 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         when {
             connecting && SwitchPolicy.keepsTunnel(
                 next = next,
-                xrayUp = engineUp && !_uiState.value.tracksInProcessTunnel && isVpnMode(),
+                xrayUp = engineUp && !_uiState.value.tracksInProcessTunnel,
                 openVpnUp = tracksOpenVpn && openVpnEngine.state() == WireGuardEngine.TunnelState.UP,
             ) -> {
                 HardVpnConnectionCoordinator.nextOperation()
@@ -1193,12 +1192,12 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
         switchPolicy.follow(target)
         enqueue(target) {
             when (server.kind) {
-                RecentKind.WireGuard -> if (prepareWireGuardConnection(server.id)) startWithConsent(true, ::startWireGuard)
-                RecentKind.OpenVpn -> if (prepareOpenVpnConnection(server.id)) startWithConsent(true, ::startOpenVpn)
+                RecentKind.WireGuard -> if (prepareWireGuardConnection(server.id)) startWithConsent(::startWireGuard)
+                RecentKind.OpenVpn -> if (prepareOpenVpnConnection(server.id)) startWithConsent(::startOpenVpn)
                 RecentKind.Home, RecentKind.Explore -> {
                     val domain = if (server.kind == RecentKind.Home) ConfigDomain.Home else ConfigDomain.Explore
                     if (prepareConnection(domain, replaceCurrent = true, serverId = server.id)) {
-                        startWithConsent(isVpnMode(), ::startEngine)
+                        startWithConsent(::startEngine)
                     }
                 }
             }
@@ -1220,14 +1219,14 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Starts at once, or hands Android's VPN question to the screen through [consentRequest]. */
-    private fun startWithConsent(needsConsent: Boolean, start: () -> Unit) {
+    private fun startWithConsent(start: () -> Unit) {
         // Cancelled or replaced during the preparation, which only checks this after each stop.
         if (!HardVpnConnectionCoordinator.isCurrent(connectionOperation)) {
             connectGuard.set(false)
             return
         }
         val question = try {
-            if (needsConsent) VpnService.prepare(app) else null
+            VpnService.prepare(app)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "HardVPN: VPN permission could not be requested", e)
             onConsentUnavailable()
@@ -1438,8 +1437,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
             )
         }
     }
-
-    fun isVpnMode(): Boolean = engine.isVpnMode()
 
     /**
      * Bounded auto-select: a recent measurement first, otherwise one small real-ping batch
@@ -1807,11 +1804,6 @@ class HardVpnViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-    }
-
-    fun renameSource(domain: ConfigDomain, sourceId: String, newName: String) {
-        repository.renameSource(domain, sourceId, newName)
-        refreshAll()
     }
 
     fun removeSource(domain: ConfigDomain, sourceId: String) {

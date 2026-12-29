@@ -14,9 +14,6 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MessageHelper
-import com.v2ray.ang.root.RootManager
-import com.v2ray.ang.service.CoreProxyOnlyService
-import com.v2ray.ang.service.CoreRootService
 import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -74,21 +71,14 @@ object LauncherManager {
      * stop of the whole app would help. The process owns the tunnel descriptor, so Android takes
      * the VPN down with it. The services are stopped first, otherwise Android would restart a
      * sticky one and connect again.
-     *
-     * Not available in root mode: the routing rules outlive the process and only the running
-     * service can remove them.
      */
-    fun forceStopDaemon(context: Context): Boolean {
-        if (SettingsManager.isRootMode()) return false
+    fun forceStopDaemon(context: Context) {
         LogUtil.w(AppConfig.TAG, "LauncherManager: daemon does not answer, ending its process")
-        listOf(CoreVpnService::class.java, CoreProxyOnlyService::class.java).forEach {
-            context.stopService(Intent(context, it))
-        }
+        context.stopService(Intent(context, CoreVpnService::class.java))
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         manager.runningAppProcesses.orEmpty()
             .filter { it.processName == context.packageName + DAEMON_PROCESS_SUFFIX }
             .forEach { Process.killProcess(it.pid) }
-        return true
     }
 
     @Throws(Exception::class)
@@ -129,22 +119,8 @@ object LauncherManager {
             context.toast(R.string.toast_services_start)
         }
 
-        val isRootMode = SettingsManager.isRootMode()
-        if (isRootMode && !RootManager.isRootAvailable()) {
-            LogUtil.e(AppConfig.TAG, "LauncherManager: root mode requires root but none available")
-            error(context.getString(R.string.toast_root_required))
-        }
-
-        val intent = if (isRootMode) {
-            LogUtil.i(AppConfig.TAG, "LauncherManager: Starting Root service")
-            Intent(context.applicationContext, CoreRootService::class.java)
-        } else if (SettingsManager.isVpnMode()) {
-            LogUtil.i(AppConfig.TAG, "LauncherManager: Starting VPN service")
-            Intent(context.applicationContext, CoreVpnService::class.java)
-        } else {
-            LogUtil.i(AppConfig.TAG, "LauncherManager: Starting Proxy service")
-            Intent(context.applicationContext, CoreProxyOnlyService::class.java)
-        }
+        LogUtil.i(AppConfig.TAG, "LauncherManager: Starting VPN service")
+        val intent = Intent(context.applicationContext, CoreVpnService::class.java)
 
         try {
             ContextCompat.startForegroundService(context, intent)
