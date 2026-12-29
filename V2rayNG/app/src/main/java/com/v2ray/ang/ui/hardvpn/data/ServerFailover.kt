@@ -52,6 +52,10 @@ class ServerFailover(
 
     private val lostAt = HashMap<String, Long>()
 
+    /** How long the server in use took for its last answers; a slow network makes all of them slow. */
+    private val answerTimes = ArrayDeque<Long>()
+    private var answerTimesOf: String? = null
+
     /** Returns once a server answers, which can take as long as the internet is away. */
     suspend fun check(): Result {
         var pauseMs = FIRST_PAUSE_MS
@@ -68,7 +72,12 @@ class ServerFailover(
     /** Null when nobody answered. */
     private suspend fun round(): Result? = coroutineScope {
         val startedAt = now()
-        val own = async { connection.answers() }
+        val id = connection.currentId()
+        if (id != answerTimesOf) answerTimes.clear()
+        answerTimesOf = id
+        val own = async {
+            connection.answers().also { if (it) noteAnswer(now() - startedAt) }
+        }
         try {
             decide(own, startedAt)
         } finally {
@@ -76,8 +85,14 @@ class ServerFailover(
         }
     }
 
+    private fun noteAnswer(ms: Long) {
+        answerTimes.addLast(ms)
+        if (answerTimes.size > REMEMBERED_ANSWERS) answerTimes.removeFirst()
+    }
+
     private suspend fun CoroutineScope.decide(own: Deferred<Boolean>, startedAt: Long): Result? {
-        if (own.within(HEAD_START_MS)) return Result.StillWorking
+        val slowest = answerTimes.maxOrNull() ?: 0L
+        if (own.within((slowest * 3 / 2).coerceIn(HEAD_START_MS, MAX_HEAD_START_MS))) return Result.StillWorking
         val current = connection.currentId()
         val others = order(connection.servers().filter { it.id != current })
         var skipped = 0
@@ -91,7 +106,9 @@ class ServerFailover(
             // An answer through the tunnel ends the question at any time.
             val delays = firstOf(own, test) ?: return Result.StillWorking
             val best = delays.values.filter { it > 0L }.minOrNull() ?: continue
-            val patience = (best * PATIENCE_FACTOR).coerceIn(MIN_PATIENCE_MS, MAX_PATIENCE_MS) - (now() - startedAt)
+            // The internet works, so these are at fault; the next question starts with the others.
+            delays.filter { (id, delay) -> delay < 0L && id != current }.keys.forEach { lostAt[it] = now() }
+            val patience = maxOf(best * PATIENCE_FACTOR, slowest * 3).coerceIn(MIN_PATIENCE_MS, MAX_PATIENCE_MS) - (now() - startedAt)
             if (own.within(patience)) return Result.StillWorking
             own.cancel()
             if (current != null && (delays[current] ?: 0L) > 0L && !wasLost(current)) {
@@ -138,10 +155,12 @@ class ServerFailover(
     companion object {
         /** A working server usually answers within it, and then nothing else is tested. */
         const val HEAD_START_MS = 1_000L
+        private const val MAX_HEAD_START_MS = 3_000L
+        private const val REMEMBERED_ANSWERS = 5
 
         /** How long the server in use may take, compared with the best of the others. */
         private const val PATIENCE_FACTOR = 4
-        const val MIN_PATIENCE_MS = 2_000L
+        const val MIN_PATIENCE_MS = 3_000L
         const val MAX_PATIENCE_MS = 6_000L
 
         private val GROUPS = listOf(12, 48)

@@ -66,8 +66,22 @@ class ServerFailoverTest {
 
     @Test
     fun `a slow server that answers is never replaced by a faster one`() {
-        val connection = Fake(ownAnswerMs = 1_800, delays = mutableMapOf("b" to 50L))
+        val connection = Fake(ownAnswerMs = 2_600, delays = mutableMapOf("b" to 50L))
         assertEquals(Result.StillWorking, check(connection))
+        assertTrue(connection.switches.isEmpty())
+    }
+
+    @Test
+    fun `a server that is always slow is soon asked without testing others`() = runBlocking {
+        val connection = Fake(ownAnswerMs = 1_400, delays = mutableMapOf("b" to 50L))
+        val failover = ServerFailover(connection, { System.nanoTime() / 1_000_000L })
+        failover.check()
+        assertEquals(1, connection.tests)
+        failover.check()
+        assertEquals(1, connection.tests)
+        // Slower than before, but still working.
+        connection.ownAnswerMs = 3_600
+        assertEquals(Result.StillWorking, failover.check())
         assertTrue(connection.switches.isEmpty())
     }
 
