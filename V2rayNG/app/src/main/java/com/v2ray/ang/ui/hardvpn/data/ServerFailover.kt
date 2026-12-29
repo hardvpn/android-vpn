@@ -109,9 +109,22 @@ class ServerFailover(
             // The internet works, so these are at fault; the next question starts with the others.
             delays.filter { (id, delay) -> delay < 0L && id != current }.keys.forEach { lostAt[it] = now() }
             val patience = maxOf(best * PATIENCE_FACTOR, slowest * 3).coerceIn(MIN_PATIENCE_MS, MAX_PATIENCE_MS) - (now() - startedAt)
-            if (own.within(patience)) return Result.StillWorking
+            // The test ends soon after the first answer. After a gap in the phone's own internet that
+            // may be another server, so the one in use gets a test of its own before it is given up.
+            val again = async {
+                if (current == null || delays.containsKey(current) || wasLost(current)) null
+                else connection.test(listOf(current))[current]
+            }
+            if (own.within(patience)) {
+                again.cancel()
+                return Result.StillWorking
+            }
+            val currentDelay = current?.let { delays[it] } ?: withTimeoutOrNull(OWN_TEST_MS) { again.await() } ?: 0L
+            again.cancel()
+            // The answer may have come during that test.
+            if (own.within(0L)) return Result.StillWorking
             own.cancel()
-            if (current != null && (delays[current] ?: 0L) > 0L && !wasLost(current)) {
+            if (current != null && currentDelay > 0L && !wasLost(current)) {
                 lostAt[current] = now()
                 if (connection.switchTo(current)) return Result.Replaced
             }
@@ -124,7 +137,7 @@ class ServerFailover(
                 if (connection.switchTo(id)) return Result.Replaced
                 lostAt[id] = now()
             }
-            if (current != null && (delays[current] ?: 0L) > 0L && connection.switchTo(current)) return Result.Replaced
+            if (current != null && currentDelay > 0L && connection.switchTo(current)) return Result.Replaced
         }
         return if (own.isActive && own.await()) Result.StillWorking else null
     }
@@ -162,6 +175,9 @@ class ServerFailover(
         private const val PATIENCE_FACTOR = 4
         const val MIN_PATIENCE_MS = 3_000L
         const val MAX_PATIENCE_MS = 6_000L
+
+        /** More time for the test of the server in use, after the patience with it has ended. */
+        private const val OWN_TEST_MS = 1_500L
 
         private val GROUPS = listOf(12, 48)
         private const val MAX_ATTEMPTS = 3

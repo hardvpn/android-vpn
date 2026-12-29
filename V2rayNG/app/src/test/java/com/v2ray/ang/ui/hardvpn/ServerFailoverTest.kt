@@ -110,6 +110,17 @@ class ServerFailoverTest {
     }
 
     @Test
+    fun `the server in use is not given up because another one was tested faster`() {
+        val connection = Fake(delays = mutableMapOf("a" to 300L, "c" to 80L))
+        // The first test ends before the server in use had its turn.
+        val early = object : ServerFailover.Connection by connection {
+            override suspend fun test(ids: List<String>) = connection.test(ids).let { if (ids.size > 1) it - "a" else it }
+        }
+        runBlocking { ServerFailover(early, { System.nanoTime() / 1_000_000L }).check() }
+        assertEquals(listOf("a"), connection.switches)
+    }
+
+    @Test
     fun `without internet nothing changes until a server answers`() {
         val connection = Fake()
         connection.onPause = { if (connection.pauses == 2) connection.ownAnswerMs = 10 }
